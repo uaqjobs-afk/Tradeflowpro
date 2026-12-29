@@ -1,0 +1,50 @@
+{
+  "feedVersion": "2026.12.1",
+  "publishedAt": "2026-12-11T08:00:00Z",
+  "source": "TradeFlow Offline-First Customs & Regulatory Intelligence Feed",
+  "rules": [
+    {
+      "ruleId": "IN-RBI-EXPORT-LUT-2026",
+      "jurisdiction": "India (RBI FEMA / CBIC Export of Services)",
+      "jurisdictionRole": "export",
+      "decisionRef": "RBI/FED/2026-DIR-11 & CBIC Circular 212/2026",
+      "titleEn": "Export of Services — RBI Purpose Code (P08xx), Softex/EDPMS & Zero-Rated GST LUT",
+      "titleAr": "تصدير الخدمات من الهند — رمز الغرض (P08xx) والإعفاء الضريبي GST LUT",
+      "hsPrefixes": ["*"],
+      "purposePrefixes": ["P08", "P01", "P10", "P"],
+      "originCountries": ["India", "IN"],
+      "destinationCountries": ["*"],
+      "cargoScope": "service",
+      "effectiveDate": "2026-04-01",
+      "lastUpdated": "2026-12-05",
+      "isRecentUpdate": true,
+      "updateSummaryEn": "Updated Dec 2026: Indian software/consulting exporters must state RBI Purpose Code (e.g., P0802), LUT/zero-rated export declaration, and foreign inward remittance tracking (FIRC/e-BRC).",
+      "updateSummaryAr": "تحديث ديسمبر ٢٠٢٦: يجب على مصدري خدمات البرمجيات من الهند إثبات رمز الغرض (مثل P0802) وإقرار LUT ومتابعة التحويل البنكي الوارد.",
+      "requiredDocs": ["commercial_invoice", "customs_declaration"],
+      "actionGuidanceEn": "Confirm RBI Purpose Code P0802 on the invoice, file under valid GST LUT for zero-rated export, and retain bank FIRC/e-BRC remittance proof.",
+      "actionGuidanceAr": "أكد رمز الغرض P0802 على الفاتورة، وقدّم الإقرار الضريبي LUT للتصدير المعفى، واحفظ إشعار التحويل البنكي FIRC.",
+      "severity": "warning"
+    },
+    {
+      "ruleId": "DE-EU-REVERSE-CHARGE-2026",
+      "jurisdiction": "Germany / European Union (BMF § 13b UStG & AWV)",
+      "jurisdictionRole": "import",
+      "decisionRef": "EU VAT Directive Art. 196 / DE § 13b UStG & AWV § 67",
+      "titleEn": "Germany B2B Cross-Border Service Import — Reverse-Charge VAT & AWV Reporting",
+      "titleAr": "استيراد خدمات B2B إلى ألمانيا — ضريبة الاحتساب العكسي وإقرار AWV",
+      "hsPrefixes": ["*"],
+      "originCountries": ["*"],
+      "destinationCountries": ["Germany", "DE", "EU", "Netherlands", "France", "Italy", "Spain", "Belgium"],
+      "cargoScope": "service",
+      "effectiveDate": "2026-01-01",
+      "lastUpdated": "2026-12-06",
+      "isRecentUpdate": true,
+      "updateSummaryEn": "Updated Dec 2026: German B2B recipients importing non-EU IT/consulting services apply § 13b UStG reverse-charge VAT and must check Bundesbank AWV Z4 reporting for invoices >= EUR 12,500.",
+      "updateSummaryAr": "تحديث ديسمبر ٢٠٢٦: تخضع الخدمات التقنية المستوردة لألمانيا لضريبة الاحتساب العكسي § 13b UStG وفحص إقرار Bundesbank AWV للمبالغ الكبيرة.",
+      "requiredDocs": ["commercial_invoice"],
+      "actionGuidanceEn": "Verify German consignee legal name and address on the invoice, apply B2B Reverse-Charge VAT notation, and confirm FX value against AWV reporting threshold.",
+      "actionGuidanceAr": "تحقق من الاسم القانوني وعنوان المستورد الألماني على الفاتورة وتطبيق ضريبة الاحتساب العكسي ومراجعة حد إقرار AWV.",
+      "severity": "info"
+    }
+  ]
+}

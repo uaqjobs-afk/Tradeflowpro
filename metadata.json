@@ -1,0 +1,7 @@
+{
+  "name": "TradeFlow Agent Pro",
+  "description": "Offline-first Customs Clearance, Documentary Compliance, Regulatory Intelligence & Delay-Prevention AI Agent.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
+٨
