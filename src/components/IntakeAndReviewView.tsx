@@ -1678,10 +1678,16 @@ export function IntakeAndReviewView({
                   className="bg-transparent text-xs font-semibold text-slate-900 focus:outline-none"
                 >
                   <option value="COMMERCIAL_IMPORT">
-                    {isAr ? 'استيراد / تصدير تجاري' : 'Commercial Trade'}
+                    {isAr ? 'استيراد تجاري (Commercial Import)' : 'Commercial Import'}
+                  </option>
+                  <option value="COMMERCIAL_EXPORT">
+                    {isAr ? 'تصدير تجاري (Commercial Export)' : 'Commercial Export'}
                   </option>
                   <option value="FREE_ZONE_IMPORT">
                     {isAr ? 'منطقة حرة (قانون ٧٢/٢٠١٧)' : 'Free Zone (Law 72/2017)'}
+                  </option>
+                  <option value="TRANSIT">
+                    {isAr ? 'ترانزيت غير مباشر (معفى من ACID)' : 'Indirect Transit (ACID-Exempt)'}
                   </option>
                   <option value="SERVICE_EXPORT">
                     {isAr ? 'تصدير خدمات' : 'Service Export'}
@@ -1704,6 +1710,80 @@ export function IntakeAndReviewView({
               </label>
             </div>
           </div>
+
+          {/* Port-Aware Shipment Classification & Legal Exemptions Strip */}
+          {evaluation.shipmentProfile && (
+            <div
+              data-testid="shipment-legal-profile"
+              className="mb-4 rounded-xl border border-slate-200 bg-slate-50/80 p-3.5 text-xs text-slate-800"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2">
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 font-semibold text-slate-900">
+                  <span>
+                    {isAr
+                      ? evaluation.shipmentProfile.directionLabelAr
+                      : evaluation.shipmentProfile.directionLabelEn}
+                  </span>
+                  <span className="text-slate-400" aria-hidden="true">·</span>
+                  <span className="text-slate-700">
+                    {isAr
+                      ? evaluation.shipmentProfile.cargoLabelAr
+                      : evaluation.shipmentProfile.cargoLabelEn}
+                  </span>
+                  <span className="text-slate-400" aria-hidden="true">·</span>
+                  <span className="text-slate-600">
+                    {isAr
+                      ? evaluation.shipmentProfile.transportLabelAr
+                      : evaluation.shipmentProfile.transportLabelEn}
+                  </span>
+                </div>
+                <span className="font-mono-tabular text-[11px] font-medium text-slate-600">
+                  {evaluation.shipmentProfile.originCountryCode || '—'}{' '}
+                  {isAr ? '←' : '→'}{' '}
+                  {evaluation.shipmentProfile.destinationCountryCode || '—'}
+                </span>
+              </div>
+              <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <div>
+                  <span className="font-semibold text-slate-700">
+                    {isAr ? 'إجراء بلد/ميناء الشحن:' : 'Origin / Loading Port Filing:'}{' '}
+                  </span>
+                  <span className="text-slate-600">
+                    {isAr
+                      ? evaluation.shipmentProfile.originFilingAr
+                      : evaluation.shipmentProfile.originFilingEn}
+                  </span>
+                </div>
+                <div>
+                  <span className="font-semibold text-slate-700">
+                    {isAr ? 'إجراء بلد/ميناء الوصول:' : 'Destination / Discharge Clearance:'}{' '}
+                  </span>
+                  <span className="text-slate-600">
+                    {isAr
+                      ? evaluation.shipmentProfile.destinationFilingAr
+                      : evaluation.shipmentProfile.destinationFilingEn}
+                  </span>
+                </div>
+              </div>
+              {evaluation.shipmentProfile.exemptDocs.length > 0 && (
+                <div className="mt-2 rounded-lg border border-emerald-200/80 bg-emerald-50/50 px-3 py-2 text-[11px] text-emerald-950">
+                  <span className="font-semibold">
+                    {isAr
+                      ? 'مستندات غير مطلوبة قانونياً لهذا النوع من الشحنات:'
+                      : 'Legally Not Required for This Shipment Type:'}{' '}
+                  </span>
+                  {evaluation.shipmentProfile.exemptDocs
+                    .map((ex) => {
+                      const label = isAr
+                        ? DOCUMENT_CATALOG[ex.category].nameAr
+                        : DOCUMENT_CATALOG[ex.category].nameEn;
+                      return `${label} (${isAr ? ex.reasonAr : ex.reasonEn})`;
+                    })
+                    .join(isAr ? ' · ' : ' · ')}
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Legal Integrity & Hold/Penalty Prevention Summary Strip */}
           <div

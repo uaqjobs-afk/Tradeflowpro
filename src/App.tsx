@@ -22,9 +22,6 @@ const AuditAndExportView = lazy(() =>
 const ComplianceAndLawsView = lazy(() =>
   import('./components/ComplianceAndLawsView').then((m) => ({ default: m.ComplianceAndLawsView }))
 );
-const PresentationDeckView = lazy(() =>
-  import('./components/PresentationDeckView').then((m) => ({ default: m.PresentationDeckView }))
-);
 const RulePackSettingsPanel = lazy(() =>
   import('./components/RulePackSettingsPanel').then((m) => ({ default: m.RulePackSettingsPanel }))
 );
@@ -82,7 +79,9 @@ import {
   mergeRegulatoryLaws,
   persistLawsAndSyncMeta,
   runGeminiVerifiedRegulatorySync,
+  sanitizeCustomsLaws,
 } from './utils/complianceEngine';
+import { buildShipmentLegalProfile } from './utils/shipmentClassifier';
 import {
   computeContentHash,
   consolidateUploadedFiles,
@@ -119,6 +118,7 @@ import {
 import {
   loadLawsFromVault,
   loadSanctionsFromVault,
+  saveLawsToVault,
   saveSanctionsToVault,
 } from './utils/regulatoryIndexedDb';
 import {
@@ -227,11 +227,16 @@ export default function App() {
     let cancelled = false;
     void loadLawsFromVault().then((vaultLaws) => {
       if (cancelled || !vaultLaws || vaultLaws.length === 0) return;
+      const sanitizedVault = sanitizeCustomsLaws(vaultLaws);
+      if (sanitizedVault.modified) {
+        void saveLawsToVault(sanitizedVault.laws);
+      }
       setLaws((prev) => {
-        const existingIds = new Set(prev.map((l) => l.ruleId));
-        const missingFromState = vaultLaws.filter((l) => !existingIds.has(l.ruleId));
-        if (missingFromState.length === 0) return prev;
-        return mergeRegulatoryLaws(prev, missingFromState).merged;
+        const sanitizedPrev = sanitizeCustomsLaws(prev).laws;
+        const existingIds = new Set(sanitizedPrev.map((l) => l.ruleId));
+        const missingFromState = sanitizedVault.laws.filter((l) => !existingIds.has(l.ruleId));
+        if (missingFromState.length === 0) return sanitizedPrev;
+        return mergeRegulatoryLaws(sanitizedPrev, missingFromState).merged;
       });
     });
     void loadSanctionsFromVault().then((snap) => {
@@ -1309,9 +1314,21 @@ export default function App() {
 
   const handleTriggerLawUpdate = () => {
     const todayIso = new Date().toISOString().slice(0, 10);
-    const targetCountry = activeShipment.fields.destinationCountry || '*';
-    const targetHsPrefix = activeShipment.fields.hsCode.replace(/[^0-9]/g, '').slice(0, 2) || '*';
-    const requiredDocs: DocumentCategory[] = ['certificate_of_origin', 'phytosanitary_cert'];
+    const profile = buildShipmentLegalProfile(activeShipment.fields);
+    const targetCountry =
+      activeShipment.fields.destinationCountry || profile.destinationCountryEn || '*';
+    const targetHsPrefix = profile.hsChapter || '*';
+    const isService = profile.cargoClass === 'SERVICE';
+    const isAgriFood = profile.isAgriFood;
+
+    // Select legally accurate documents by cargo/HS chapter and trade direction (never assign agricultural quarantine to industrial cables!)
+    const requiredDocs: DocumentCategory[] = isService
+      ? ['commercial_invoice', 'customs_declaration']
+      : isAgriFood
+      ? ['certificate_of_origin', 'phytosanitary_cert']
+      : profile.tradeDirection === 'TRANSIT'
+      ? ['bill_of_lading', 'certificate_of_origin']
+      : ['certificate_of_origin', 'customs_declaration'];
 
     // Prevent duplicate emergency rules for identical country + HS prefix + docs
     const existingSimulated = lawsRef.current.find(
@@ -1335,6 +1352,21 @@ export default function App() {
       ? existingSimulated.ruleId
       : `REG-UPD-${String(nextSeq).padStart(2, '0')}`;
 
+    const ruleSubjectEn = isService
+      ? 'Mandatory Cross-Border Service Tax & Origin Audit'
+      : isAgriFood
+      ? 'Mandatory Pre-Arrival Phytosanitary & Origin Audit'
+      : profile.tradeDirection === 'TRANSIT'
+      ? 'Mandatory Transit Seal & Origin Manifest Check'
+      : `Mandatory Technical Pre-Declaration & Origin Audit (HS ${targetHsPrefix})`;
+    const ruleSubjectAr = isService
+      ? 'فحص مسبق إلزامي للإقرار الضريبي والمنشأ لفواتير الخدمات'
+      : isAgriFood
+      ? 'فحص مسبق إلزامي لشهادة المنشأ والحجر الزراعي والصحة النباتية'
+      : profile.tradeDirection === 'TRANSIT'
+      ? 'فحص الأختام الإلكترونية وبيان الترانزيت (معفى من ACID)'
+      : `تدقيق مسبق إلزامي لشهادة المنشأ والإقرار الجمركي للبضائع الصناعية (بند ${targetHsPrefix})`;
+
     const originMeta = resolveRuleCountryAndAuthority({
       ruleId: newRuleId,
       jurisdiction:
@@ -1343,26 +1375,30 @@ export default function App() {
         ? [activeShipment.fields.originCountry]
         : ['*'],
       destinationCountries: [targetCountry],
-      titleEn: 'Emergency Circular: Mandatory Pre-Arrival Phytosanitary & Origin Audit',
+      titleEn: `Emergency Circular: ${ruleSubjectEn}`,
       updateSummaryEn: '',
     });
+
+    const docsEn = requiredDocs.map((d) => DOCUMENT_CATALOG[d].nameEn).join(' and ');
+    const docsAr = requiredDocs.map((d) => DOCUMENT_CATALOG[d].nameAr).join(' و');
 
     const newLaw: CustomsLawRule = {
       ruleId: newRuleId,
       jurisdiction: `${originMeta.countryEn} — ${originMeta.authorityEn}`,
-      titleEn: `Emergency Circular (${newRuleId}): Mandatory Pre-Arrival Phytosanitary & Origin Audit`,
-      titleAr: `تعميم طارئ (${newRuleId}): فحص مسبق إلزامي لشهادة المنشأ والسلامة الصحية`,
+      titleEn: `Emergency Circular (${newRuleId}): ${ruleSubjectEn}`,
+      titleAr: `تعميم طارئ (${newRuleId}): ${ruleSubjectAr}`,
       hsPrefixes: [targetHsPrefix],
+      cargoScope: isService ? 'service' : 'physical',
       destinationCountries: [targetCountry],
       effectiveDate: todayIso,
       validFrom: todayIso,
       lastUpdated: todayIso,
       isRecentUpdate: true,
-      updateSummaryEn: `Issued by ${originMeta.authorityEn} (${originMeta.countryEn}): Rule ${newRuleId} requires verified Certificate of Origin and Phytosanitary/Health clearance before arrival.`,
-      updateSummaryAr: `صادر عن ${originMeta.authorityAr} (${originMeta.countryAr}): القاعدة ${newRuleId} تشترط التحقق من شهادة المنشأ والشهادة الصحية قبل الوصول.`,
+      updateSummaryEn: `Issued by ${originMeta.authorityEn} (${originMeta.countryEn}): Rule ${newRuleId} requires verified ${docsEn} prior to arrival.${isAgriFood ? '' : ' Agricultural quarantine / phytosanitary certificates do NOT apply to non-agricultural industrial or service cargo.'}${profile.isAcidImportRequired ? '' : ' Egyptian import ACID is NOT required for this direction.'}`,
+      updateSummaryAr: `صادر عن ${originMeta.authorityAr} (${originMeta.countryAr}): القاعدة ${newRuleId} تشترط التحقق من ${docsAr} قبل الوصول.${isAgriFood ? '' : ' لا يخضع هذا البند الصناعي/الخدمي للحجر الزراعي أو الشهادة الصحية النباتية.'}${profile.isAcidImportRequired ? '' : ' رقم ACID الخاص بالاستيراد المصري غير مطلوب لهذا الاتجاه.'}`,
       requiredDocs,
-      actionGuidanceEn: `Attach and verify ${DOCUMENT_CATALOG.phytosanitary_cert.nameEn} and ${DOCUMENT_CATALOG.certificate_of_origin.nameEn} immediately to prevent port hold in ${originMeta.countryEn}.`,
-      actionGuidanceAr: `أرفق وتحقق فوراً من ${DOCUMENT_CATALOG.phytosanitary_cert.nameAr} و${DOCUMENT_CATALOG.certificate_of_origin.nameAr} لتفادي حجز الشحنة في ${originMeta.countryAr}.`,
+      actionGuidanceEn: `Attach and verify ${docsEn} immediately to prevent port hold in ${originMeta.countryEn}.`,
+      actionGuidanceAr: `أرفق وتحقق فوراً من ${docsAr} لتفادي حجز الشحنة في ${originMeta.countryAr}.`,
       severity: 'critical',
     };
 
@@ -1822,7 +1858,6 @@ export default function App() {
     { id: 'laws', labelEn: 'Compliance & Laws', labelAr: 'القوانين والامتثال' },
     { id: 'timeline', labelEn: 'Timeline & Alerts', labelAr: 'الجدول والتنبيهات' },
     { id: 'audit', labelEn: 'Audit & Export', labelAr: 'التدقيق والتصدير' },
-    { id: 'pitch', labelEn: 'Presentation', labelAr: 'العرض التقديمي' },
     { id: 'settings', labelEn: 'Settings', labelAr: 'الإعدادات' },
   ];
 
@@ -2165,7 +2200,6 @@ export default function App() {
       {/* Main Content Container */}
       <main className="mx-auto max-w-[1400px] px-4 py-6 sm:px-6">
         {/* Clean Unboxed Active Shipment Context Strip (Zero-Pill Metadata) */}
-        {activeTab !== 'pitch' && (
         <div className="mb-6 flex flex-col gap-2 border-b border-slate-200 pb-4 sm:flex-row sm:items-end sm:justify-between">
           <div>
             <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
@@ -2284,7 +2318,6 @@ export default function App() {
             </span>
           </div>
         </div>
-        )}
 
         {/* Active View */}
         {activeTab === 'intake' && (
@@ -2441,7 +2474,6 @@ export default function App() {
               onRollbackToPrevious={handleRollbackRulePack}
             />
           )}
-          {activeTab === 'pitch' && <PresentationDeckView lang={lang} />}
         </Suspense>
       </main>
     </div>

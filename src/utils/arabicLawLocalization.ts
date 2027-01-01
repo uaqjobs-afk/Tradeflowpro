@@ -336,6 +336,7 @@ export function localizeDecisionRefAr(decisionRef?: string): string {
   }
 
   cleaned = cleaned
+    .replace(/Egypt Customs Export Regulations \(Form 13 \/ NAFEZA Export UCR\)/gi, 'لوائح التصدير الجمركية المصرية (نموذج 13 / نافذة UCR)')
     .replace(/Egypt Customs Decree/gi, 'قرار الجمارك المصرية')
     .replace(/Egypt Investment Law/gi, 'قانون الاستثمار المصري')
     .replace(/Free Zone Form 1 Transfer/gi, 'تحويل نموذج 1 للمناطق الحرة')

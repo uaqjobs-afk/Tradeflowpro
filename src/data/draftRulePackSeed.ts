@@ -45,7 +45,7 @@ export const INITIAL_DRAFT_RULE_PACK: DraftRulePackDocument = {
   draft_rule_pack: [
     {
       rule_id: 'DRAFT-EG-ECA-ACI-AIR-2026',
-      jurisdiction_scope: 'origin',
+      jurisdiction_scope: 'destination',
       country_or_bloc: 'Egypt',
       authority_name: 'Egyptian Customs Authority (ECA) & National Single Window (Nafeza)',
       official_url: 'https://www.nafeza.gov.eg',
@@ -62,9 +62,9 @@ export const INITIAL_DRAFT_RULE_PACK: DraftRulePackDocument = {
       effective_date: '2026-01-01',
       retrieved_at_utc: '2026-12-18T07:11:30Z',
       summary_of_change:
-        'Mandatory expansion of Advance Cargo Information (ACI) and 19-digit ACID pre-registration to air freight effective 2026-01-01 (requiring ACID submission via CargoX >= 8 hours prior to aircraft departure, alongside existing >= 48-hour sea freight mandate) plus Nafeza UCR export tracking.',
+        'Mandatory expansion of Advance Cargo Information (ACI) and 19-digit ACID pre-registration to physical commercial IMPORTS into Egypt by air freight effective 2026-01-01 (requiring ACID submission via CargoX >= 8 hours prior to aircraft departure, alongside existing >= 48-hour sea freight import mandate). Does NOT apply to Egyptian exports, Free Zone imports, or indirect transit.',
       summary_of_change_ar:
-        'توسيع إلزامي لنظام التسجيل المسبق للشحنات (ACI) ورقم ACID من ١٩ رقماً للشحن الجوي اعتباراً من ٢٠٢٦-٠١-٠١ (قبل الإقلاع بـ ٨ ساعات عبر CargoX) بجانب مهلة ٤٨ ساعة للشحن البحري وتتبع UCR.',
+        'توسيع إلزامي لنظام التسجيل المسبق للشحنات (ACI) ورقم ACID من ١٩ رقماً للواردات التجارية الفعلية إلى مصر عبر الشحن الجوي اعتباراً من ٢٠٢٦-٠١-٠١ (قبل الإقلاع بـ ٨ ساعات عبر CargoX) بجانب مهلة ٤٨ ساعة للواردات البحرية. لا يُطبق على الصادرات المصرية أو المناطق الحرة أو الترانزيت غير المباشر.',
       indicative_label:
         'Indicative — Pending Human Verification & Rule Pack Import (Not an official customs ruling)',
       confidence_level: 'high',
@@ -288,7 +288,7 @@ export const INITIAL_DRAFT_RULE_PACK: DraftRulePackDocument = {
         'World Customs Organization (WCO), International Plant Protection Convention (IPPC) & UN Security Council',
       official_url: 'https://www.wcoomd.org',
       secondary_official_url: 'https://www.ippc.int',
-      hs_codes: ['07', '08', '07-24', 'ALL_HS_2022_BASELINES'],
+      hs_codes: ['01', '02', '03', '04', '05', '06', '07', '08', '09', '10', '11', '12', '13', '14', '15', '16', '17', '18', '19', '20', '21', '22', '23', '24'],
       document_types: [
         'Phytosanitary Certificate (ISPM-12 / ePhyto)',
         'UN Consolidated Sanctions Screening Record',

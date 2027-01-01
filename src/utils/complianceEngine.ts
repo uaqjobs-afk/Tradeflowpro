@@ -39,6 +39,7 @@ import {
   groupSegmentsByBlAndVessel,
 } from './maritimeSanitizer';
 import { saveLawsToVault } from './regulatoryIndexedDb';
+import { buildShipmentLegalProfile, isEuCountryCode } from './shipmentClassifier';
 
 export function computeDaysDifference(targetIsoDate: string, referenceIsoDate: string): number | null {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(targetIsoDate) || !/^\d{4}-\d{2}-\d{2}$/.test(referenceIsoDate)) {
@@ -76,65 +77,220 @@ export function isRuleTemporallyValidForShipment(
   return true;
 }
 
+export function sanitizeCustomsLaws(rawLaws: CustomsLawRule[]): {
+  laws: CustomsLawRule[];
+  modified: boolean;
+} {
+  let modified = false;
+  const correctedEgAci = INITIAL_CUSTOMS_LAWS.find((r) => r.ruleId === 'EG-ACI-2026-01');
+  const correctedEgExport = INITIAL_CUSTOMS_LAWS.find((r) => r.ruleId === 'EG-EXPORT-2026-01');
+
+  const cleaned = rawLaws
+    .filter((rule) => {
+      if (!rule || typeof rule.ruleId !== 'string') {
+        modified = true;
+        return false;
+      }
+      // Remove stale simulated REG-UPD-* rules that mistakenly attached phytosanitary_cert to non-agri/industrial or service shipments
+      if (
+        rule.ruleId.startsWith('REG-UPD-') &&
+        Array.isArray(rule.requiredDocs) &&
+        rule.requiredDocs.includes('phytosanitary_cert')
+      ) {
+        if (rule.cargoScope === 'service') {
+          modified = true;
+          return false;
+        }
+        if (Array.isArray(rule.hsPrefixes) && rule.hsPrefixes.length > 0) {
+          const allNonAgri = rule.hsPrefixes.every((p) => {
+            const d = String(p).replace(/[^0-9]/g, '').slice(0, 2);
+            if (d.length < 2) return false;
+            return Number(d) > 24;
+          });
+          if (allNonAgri) {
+            modified = true;
+            return false;
+          }
+        }
+      }
+      return true;
+    })
+    .map((rule) => {
+      // Upgrade legacy EG-ACI-2026-01 (which wrongly matched exports and wildcard corridors)
+      if (
+        rule.ruleId === 'EG-ACI-2026-01' &&
+        correctedEgAci &&
+        (rule.jurisdictionRole === 'export' ||
+          rule.originCountries?.includes('*') ||
+          rule.destinationCountries?.includes('*'))
+      ) {
+        modified = true;
+        return correctedEgAci;
+      }
+      // Upgrade legacy DRAFT-EG-ECA-ACI-AIR-2026 (Egypt import ACI must NEVER match Egyptian exports/transit)
+      if (
+        rule.ruleId === 'DRAFT-EG-ECA-ACI-AIR-2026' &&
+        (rule.jurisdictionRole !== 'import' ||
+          !rule.destinationCountries?.includes('Egypt') ||
+          !Array.isArray(rule.regimeScope) ||
+          !rule.regimeScope.includes('COMMERCIAL_IMPORT') ||
+          rule.regimeScope.length !== 1)
+      ) {
+        modified = true;
+        return {
+          ...rule,
+          jurisdictionRole: 'import' as const,
+          originCountries: ['*'],
+          destinationCountries: ['Egypt', 'EG'],
+          regimeScope: ['COMMERCIAL_IMPORT'] as CustomsLawRule['regimeScope'],
+          cargoScope: 'physical' as const,
+        };
+      }
+      // Upgrade legacy DRAFT-EG-ECA-TRANSIT-CIRC19-2026 (indirect transit rule must ONLY match TRANSIT)
+      if (
+        rule.ruleId === 'DRAFT-EG-ECA-TRANSIT-CIRC19-2026' &&
+        (!Array.isArray(rule.regimeScope) ||
+          !rule.regimeScope.includes('TRANSIT') ||
+          rule.regimeScope.length !== 1)
+      ) {
+        modified = true;
+        return {
+          ...rule,
+          regimeScope: ['TRANSIT'] as CustomsLawRule['regimeScope'],
+        };
+      }
+      // Upgrade legacy DRAFT-INTL-WCO-IPPC-UN-2026 (must NOT use wildcard '*' for phytosanitary certs)
+      if (
+        rule.ruleId === 'DRAFT-INTL-WCO-IPPC-UN-2026' &&
+        rule.hsPrefixes.includes('*')
+      ) {
+        modified = true;
+        return {
+          ...rule,
+          hsPrefixes: Array.from({ length: 24 }, (_, idx) => String(idx + 1).padStart(2, '0')),
+          cargoScope: 'physical' as const,
+        };
+      }
+      return rule;
+    });
+
+  if (correctedEgExport && !cleaned.some((r) => r.ruleId === 'EG-EXPORT-2026-01')) {
+    cleaned.unshift(correctedEgExport);
+    modified = true;
+  }
+
+  return { laws: cleaned, modified };
+}
+
 export function matchApplicableLaws(
   fields: ShipmentFields,
   laws: CustomsLawRule[]
 ): CustomsLawRule[] {
+  const profile = buildShipmentLegalProfile(fields);
   const cleanHs = fields.hsCode.replace(/[^0-9]/g, '');
   const cleanPurpose = (fields.purposeCode || '').trim().toUpperCase();
   const origin = `${fields.originCountry} ${fields.originPort}`.trim();
   const dest = `${fields.destinationCountry} ${fields.destinationPort}`.trim();
   const hasValidPurposeFormat = /^[A-Z0-9]{4,8}$/i.test(cleanPurpose);
   const isService =
-    Boolean(fields.isServiceInvoice) || (hasValidPurposeFormat && cleanHs.length === 0);
+    profile.cargoClass === 'SERVICE' ||
+    Boolean(fields.isServiceInvoice) ||
+    (hasValidPurposeFormat && cleanHs.length === 0);
+  const isTransit = profile.tradeDirection === 'TRANSIT';
   const activeRegime =
     fields.regime || (fields.freeZoneFormRef ? 'FREE_ZONE_IMPORT' : 'COMMERCIAL_IMPORT');
 
-  const activeCandidates = laws.filter((rule) => {
-    const scope = rule.cargoScope ?? 'all';
-    if (isService && scope === 'physical') return false;
-    if (!isService && scope === 'service') return false;
-
-    const regimeScopes = Array.isArray(rule.regimeScope)
-      ? rule.regimeScope
-      : rule.regimeScope
-      ? [rule.regimeScope]
-      : [];
-    if (regimeScopes.length > 0 && !regimeScopes.includes('*')) {
-      if (!regimeScopes.includes(activeRegime)) {
-        return false;
+  const matchesCountryOrCode = (
+    haystack: string,
+    inferredCode: string | null,
+    tokens: string[]
+  ): boolean => {
+    if (tokens.includes('*')) return true;
+    if (haystack.length > 0 && tokens.some((t) => matchesCountryToken(haystack, t))) {
+      return true;
+    }
+    if (inferredCode) {
+      const codeLower = inferredCode.toLowerCase();
+      if (tokens.some((t) => t.trim().toLowerCase() === codeLower)) return true;
+      if (isEuCountryCode(inferredCode) && tokens.some((t) => t.trim().toUpperCase() === 'EU')) {
+        return true;
       }
     }
+    return false;
+  };
 
-    const hsMatch =
-      rule.hsPrefixes.includes('*') ||
-      (cleanHs.length >= 2 &&
-        rule.hsPrefixes.some((prefix) => cleanHs.startsWith(prefix.replace(/[^0-9]/g, ''))));
+  const activeCandidates = laws
+    .filter((rule) => {
+      const scope = rule.cargoScope ?? 'all';
+      if (isService && scope === 'physical') return false;
+      if (!isService && scope === 'service') return false;
 
-    const purposeMatch =
-      !rule.purposePrefixes ||
-      rule.purposePrefixes.length === 0 ||
-      rule.purposePrefixes.includes('*') ||
-      (cleanPurpose.length > 0 &&
-        rule.purposePrefixes.some((p) => cleanPurpose.startsWith(p.toUpperCase()))) ||
-      isService;
+      // Indirect transit is exempt from destination import conformity & Egyptian import ACID (ECA Circular 19/2026)
+      if (isTransit && (rule.ruleId === 'EG-ACI-2026-01' || rule.jurisdictionRole === 'import')) {
+        return false;
+      }
 
-    const originMatch =
-      !rule.originCountries ||
-      rule.originCountries.length === 0 ||
-      rule.originCountries.includes('*') ||
-      (origin.length > 0 && rule.originCountries.some((o) => matchesCountryToken(origin, o)));
+      const regimeScopes = Array.isArray(rule.regimeScope)
+        ? rule.regimeScope
+        : rule.regimeScope
+        ? [rule.regimeScope]
+        : [];
+      if (regimeScopes.length > 0 && !regimeScopes.includes('*')) {
+        if (!regimeScopes.includes(activeRegime)) {
+          return false;
+        }
+      }
 
-    const destMatch =
-      rule.destinationCountries.includes('*') ||
-      (dest.length > 0 && rule.destinationCountries.some((c) => matchesCountryToken(dest, c)));
+      const hsMatch =
+        rule.hsPrefixes.includes('*') ||
+        (cleanHs.length >= 2 &&
+          rule.hsPrefixes.some((prefix) => cleanHs.startsWith(prefix.replace(/[^0-9]/g, ''))));
 
-    if (!(hsMatch && purposeMatch && originMatch && destMatch)) {
-      return false;
-    }
+      const purposeMatch =
+        !rule.purposePrefixes ||
+        rule.purposePrefixes.length === 0 ||
+        rule.purposePrefixes.includes('*') ||
+        (cleanPurpose.length > 0 &&
+          rule.purposePrefixes.some((p) => cleanPurpose.startsWith(p.toUpperCase()))) ||
+        isService;
 
-    return isRuleTemporallyValidForShipment(rule, fields);
-  });
+      const originMatch =
+        !rule.originCountries ||
+        rule.originCountries.length === 0 ||
+        matchesCountryOrCode(origin, profile.originCountryCode, rule.originCountries);
+
+      const destMatch = matchesCountryOrCode(
+        dest,
+        profile.destinationCountryCode,
+        rule.destinationCountries
+      );
+
+      if (!(hsMatch && purposeMatch && originMatch && destMatch)) {
+        return false;
+      }
+
+      return isRuleTemporallyValidForShipment(rule, fields);
+    })
+    .map((rule) => {
+      // Defensive legal safeguard: never demand phytosanitary/health certs on non-agricultural cargo
+      // from generic wildcard, draft international, live RSS, or simulated REG-UPD-* rules
+      const isGenericPhytoSource =
+        rule.hsPrefixes.includes('*') ||
+        rule.ruleId.startsWith('REG-UPD-') ||
+        rule.ruleId.startsWith('LIVE-') ||
+        rule.ruleId === 'DRAFT-INTL-WCO-IPPC-UN-2026';
+      if (
+        !profile.isAgriFood &&
+        isGenericPhytoSource &&
+        rule.requiredDocs.includes('phytosanitary_cert')
+      ) {
+        return {
+          ...rule,
+          requiredDocs: rule.requiredDocs.filter((d) => d !== 'phytosanitary_cert'),
+        };
+      }
+      return rule;
+    });
 
   // Drop rules superseded by another active matched rule for this shipment's timeline
   const supersededIds = new Set<string>();
@@ -1039,16 +1195,24 @@ export function evaluateShipmentCompliance(
   referenceDate: string = new Date().toISOString().slice(0, 10)
 ): ComplianceEvaluation {
   const { fields, fieldVerification } = shipment;
+  const shipmentProfile = buildShipmentLegalProfile(fields);
   const cleanHsInit = fields.hsCode.replace(/[^0-9]/g, '');
   const cleanPurposeInit = (fields.purposeCode || '').trim();
   const isFreeZone =
     fields.regime === 'FREE_ZONE_IMPORT' || Boolean(fields.freeZoneFormRef?.trim());
+  const isTransit = shipmentProfile.tradeDirection === 'TRANSIT';
   const isService =
     !isFreeZone &&
+    !isTransit &&
     (Boolean(fields.isServiceInvoice) ||
+      fields.regime === 'SERVICE_EXPORT' ||
       (/^[A-Z0-9]{4,8}$/i.test(cleanPurposeInit) && cleanHsInit.length === 0));
   const matchedLaws = matchApplicableLaws(fields, laws);
-  const mergedDocs = mergeChecklistWithMatchedLaws(shipment.documents, matchedLaws, isFreeZone);
+  const mergedDocs = mergeChecklistWithMatchedLaws(
+    shipment.documents,
+    matchedLaws,
+    isFreeZone || isTransit
+  );
   const schedule = calculateScheduleUrgency(fields, referenceDate);
 
   const issues: ComplianceIssue[] = [];
@@ -1370,7 +1534,10 @@ export function evaluateShipmentCompliance(
 
   // 7. Required documents missing or flagged or unverified
   const missingRequiredDocs = mergedDocs.filter(
-    (d) => d.required && !d.present && !(isFreeZone && d.category === 'customs_declaration')
+    (d) =>
+      d.required &&
+      !d.present &&
+      !((isFreeZone || isTransit) && d.category === 'customs_declaration')
   );
   const nafezaDoc = mergedDocs.find((d) => d.category === 'customs_declaration');
   if (isFreeZone && !nafezaDoc?.present && !fields.acidOrLc?.trim()) {
@@ -1488,6 +1655,7 @@ export function evaluateShipmentCompliance(
     schedule,
     canSpecialistApprove: !isNumericScoreBlocked && verdict === 'READY',
     requiresOverrideReason: isNumericScoreBlocked || verdict !== 'READY',
+    shipmentProfile,
   };
 }
 
@@ -1547,7 +1715,8 @@ export function loadStoredLawsAndSyncMeta(): {
     if (rawLaws) {
       const parsed = JSON.parse(rawLaws);
       if (Array.isArray(parsed) && parsed.length > 0) {
-        laws = mergeRegulatoryLaws(INITIAL_CUSTOMS_LAWS, parsed).merged;
+        const sanitized = sanitizeCustomsLaws(parsed as CustomsLawRule[]).laws;
+        laws = mergeRegulatoryLaws(INITIAL_CUSTOMS_LAWS, sanitized).merged;
       }
     }
   } catch {

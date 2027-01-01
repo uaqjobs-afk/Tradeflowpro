@@ -20,6 +20,7 @@ import {
   localizeDocTypeAr,
   localizeIndicativeLabelAr,
 } from './arabicLawLocalization';
+import { sanitizeCustomsLaws } from './complianceEngine';
 
 const RULE_PACK_STORAGE_KEY = 'tradeflow_rule_pack_manager_v1';
 
@@ -73,13 +74,21 @@ export function loadRulePackState(): RulePackManagerState {
     if (!parsed.activePack || !Array.isArray(parsed.activeLaws) || parsed.activeLaws.length === 0) {
       return fallback;
     }
-    return {
-      activePack: parsed.activePack,
-      activeLaws: parsed.activeLaws,
+    const sanitized = sanitizeCustomsLaws(parsed.activeLaws);
+    const nextState: RulePackManagerState = {
+      activePack: {
+        ...parsed.activePack,
+        ruleCount: sanitized.laws.length,
+      },
+      activeLaws: sanitized.laws,
       draftPack: parsed.draftPack ?? fallback.draftPack,
       rollbackHistory: Array.isArray(parsed.rollbackHistory) ? parsed.rollbackHistory : [],
       lastFlagsInspectedAt: parsed.lastFlagsInspectedAt ?? null,
     };
+    if (sanitized.modified) {
+      persistRulePackState(nextState);
+    }
+    return nextState;
   } catch {
     return fallback;
   }
@@ -169,9 +178,23 @@ function mapHsPrefixes(hsCodes: string[]): {
   }
   const numericPrefixes = Array.from(
     new Set(
-      hsCodes
-        .map((c) => c.replace(/[^0-9]/g, ''))
-        .filter((d) => d.length >= 2)
+      hsCodes.flatMap((c) => {
+        const trimmed = c.trim();
+        const rangeMatch = trimmed.match(/^(\d{2})\s*-\s*(\d{2})$/);
+        if (rangeMatch) {
+          const start = Number(rangeMatch[1]);
+          const end = Number(rangeMatch[2]);
+          if (start <= end && end - start <= 30) {
+            const expanded: string[] = [];
+            for (let ch = start; ch <= end; ch++) {
+              expanded.push(String(ch).padStart(2, '0'));
+            }
+            return expanded;
+          }
+        }
+        const digits = trimmed.replace(/[^0-9]/g, '');
+        return digits.length >= 2 ? [digits] : [];
+      })
     )
   );
   return {
@@ -190,10 +213,25 @@ export function convertDraftPackToCustomsLaws(draft: DraftRulePackDocument): Cus
   }
 
   return draft.draft_rule_pack.map((entry) => {
-    const { hsPrefixes, purposePrefixes, cargoScope } = mapHsPrefixes(entry.hs_codes);
+    const isEgyptImportAcidRule =
+      entry.rule_id === 'DRAFT-EG-ECA-ACI-AIR-2026' ||
+      (/egypt/i.test(entry.country_or_bloc) && /\baci\b|\bacid\b/i.test(entry.rule_id));
+    const isTransitRule =
+      entry.jurisdiction_scope === 'transit' ||
+      entry.rule_id === 'DRAFT-EG-ECA-TRANSIT-CIRC19-2026' ||
+      entry.hs_codes.some((c) => /INDIRECT_TRANSIT/i.test(c));
+    const isIntlPhytoRule = entry.rule_id === 'DRAFT-INTL-WCO-IPPC-UN-2026';
+
+    const parsedHs = mapHsPrefixes(entry.hs_codes);
+    const hsPrefixes = isIntlPhytoRule
+      ? Array.from({ length: 24 }, (_, idx) => String(idx + 1).padStart(2, '0'))
+      : parsedHs.hsPrefixes;
+    const purposePrefixes = parsedHs.purposePrefixes;
+    const cargoScope = isIntlPhytoRule ? 'physical' : parsedHs.cargoScope;
+
     const countryTokens = mapCountryTokens(entry.country_or_bloc);
-    const isOrigin = entry.jurisdiction_scope === 'origin';
-    const isDest = entry.jurisdiction_scope === 'destination';
+    const isOrigin = !isEgyptImportAcidRule && entry.jurisdiction_scope === 'origin';
+    const isDest = isEgyptImportAcidRule || entry.jurisdiction_scope === 'destination';
     const jurisdictionRole = isOrigin
       ? 'export'
       : isDest
@@ -202,6 +240,11 @@ export function convertDraftPackToCustomsLaws(draft: DraftRulePackDocument): Cus
 
     const originCountries = isOrigin ? countryTokens : ['*'];
     const destinationCountries = isDest ? countryTokens : ['*'];
+    const regimeScope = isEgyptImportAcidRule
+      ? (['COMMERCIAL_IMPORT'] as const)
+      : isTransitRule
+      ? (['TRANSIT'] as const)
+      : undefined;
 
     const isUae12Digit =
       entry.rule_id === 'DRAFT-AE-ICP-12DIGIT-HS-2025' ||
@@ -245,6 +288,7 @@ export function convertDraftPackToCustomsLaws(draft: DraftRulePackDocument): Cus
       purposePrefixes,
       originCountries,
       destinationCountries,
+      regimeScope: regimeScope ? [...regimeScope] : undefined,
       cargoScope,
       effectiveDate: entry.effective_date || draft.retrieved_at_utc.slice(0, 10),
       lastUpdated: entry.retrieved_at_utc.slice(0, 10),

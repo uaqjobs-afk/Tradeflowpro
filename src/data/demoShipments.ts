@@ -105,23 +105,23 @@ export function createChecklistFromCategories(
 export const INITIAL_CUSTOMS_LAWS: CustomsLawRule[] = [
   {
     ruleId: 'EG-ACI-2026-01',
-    jurisdiction: 'Egypt / Export Port Pre-Departure Mandate',
-    jurisdictionRole: 'export',
-    decisionRef: 'Egypt Customs Decree 38/2026 (NAFEZA / ACID)',
-    titleEn: 'Mandatory Pre-Arrival Cargo Information (ACID) & Aligned Invoice/Packing Weights',
-    titleAr: 'إلزامية التسجيل المسبق للشحنات (ACID) وتطابق أوزان الفاتورة وقائمة التعبئة',
+    jurisdiction: 'Egypt / Import Port Pre-Arrival Mandate (NAFEZA / ACID)',
+    jurisdictionRole: 'import',
+    decisionRef: 'Egypt Customs Law 207/2020 & Decree 38/2021 (NAFEZA / ACID)',
+    titleEn: 'Mandatory Import Pre-Arrival Cargo Information (ACID) — Sea ≥48h / Air ≥8h',
+    titleAr: 'إلزامية التسجيل المسبق للواردات المصرية (ACID) — بحري ٤٨ ساعة / جوي ٨ ساعات',
     hsPrefixes: ['*'],
     cargoScope: 'physical',
     regimeScope: ['COMMERCIAL_IMPORT'],
-    originCountries: ['Egypt', 'EG', '*'],
-    destinationCountries: ['*'],
+    originCountries: ['*'],
+    destinationCountries: ['Egypt', 'EG'],
     effectiveDate: '2026-01-15',
-    lastUpdated: '2026-10-01',
+    lastUpdated: '2026-12-01',
     isRecentUpdate: false,
     updateSummaryEn:
-      'Requires 48-hour pre-departure ACID filing and strict netWeight <= grossWeight validation across Commercial Invoice and Packing List.',
+      'Applies strictly to physical commercial IMPORTS into Egypt (Alexandria, Damietta, Port Said, Ain Sokhna, Cairo Airport). Requires a 19-digit ACID via CargoX (≥48h sea / ≥8h air). Does NOT apply to Egyptian exports, Free Zone transfers (Law 72/2017), or indirect transit.',
     updateSummaryAr:
-      'يشترط تقديم رقم ACID قبل الشحن بـ ٤٨ ساعة وتطابق الوزن الصافي ≤ الوزن القائم بين الفاتورة التجارية وقائمة التعبئة.',
+      'ينطبق حصراً على الواردات التجارية المادية إلى مصر (الإسكندرية، دمياط، بورسعيد، السخنة، مطار القاهرة). يشترط رقم ACID من ١٩ رقماً عبر CargoX (بحري ٤٨ ساعة / جوي ٨ ساعات). لا ينطبق على الصادرات المصرية أو المناطق الحرة أو الترانزيت غير المباشر.',
     requiredDocs: [
       'commercial_invoice',
       'packing_list',
@@ -130,10 +130,42 @@ export const INITIAL_CUSTOMS_LAWS: CustomsLawRule[] = [
       'customs_declaration',
     ],
     actionGuidanceEn:
-      'Verify Invoice Total matches Packing List declared value, Net Weight is strictly less than or equal to Gross Weight, and attach the Pre-Arrival Customs Declaration before cutoff.',
+      'Obtain a 19-digit ACID on NAFEZA before vessel loading, transmit documents via CargoX, and ensure Net Weight ≤ Gross Weight across Invoice and Packing List.',
     actionGuidanceAr:
-      'تحقق من تطابق إجمالي الفاتورة مع قيمة قائمة التعبئة، وأن الوزن الصافي أقل من أو يساوي الوزن القائم، وأرفق الإقرار الجمركي المسبق قبل موعد الإغلاق.',
+      'استخرج رقم ACID من ١٩ رقماً عبر منصة نافذة قبل التحميل وارفع المستندات على CargoX مع تطابق الوزن الصافي ≤ القائم.',
     severity: 'critical',
+  },
+  {
+    ruleId: 'EG-EXPORT-2026-01',
+    jurisdiction: 'Egypt / Export Port Customs Clearance (Form 13 / NAFEZA UCR)',
+    jurisdictionRole: 'export',
+    decisionRef: 'Egypt Customs Export Regulations (Form 13 / NAFEZA Export UCR)',
+    titleEn: 'Egypt Export Declaration (Form 13 / UCR) & Aligned Packing/Origin Packet — No Import ACID Required',
+    titleAr: 'بيان الصادر الجمركي المصري (نموذج ١٣ / نافذة UCR) وتطابق المنشأ — لا يتطلب ACID استيراد',
+    hsPrefixes: ['*'],
+    cargoScope: 'physical',
+    regimeScope: ['COMMERCIAL_IMPORT', 'COMMERCIAL_EXPORT'],
+    originCountries: ['Egypt', 'EG'],
+    destinationCountries: ['*'],
+    effectiveDate: '2026-01-01',
+    lastUpdated: '2026-12-01',
+    isRecentUpdate: false,
+    updateSummaryEn:
+      'Physical exports departing Egyptian ports (EGALY, EGPSD, EGSOK, EGDAM, EGCAI) require an Export Customs Declaration (Form 13 / NAFEZA UCR), Commercial Invoice, Packing List, B/L, and Certificate of Origin. Egyptian import ACID is NOT required for exports.',
+    updateSummaryAr:
+      'تتطلب الصادرات المادية من الموانئ المصرية (الإسكندرية، بورسعيد، السخنة، دمياط، مطار القاهرة) بيان صادر جمركي (نموذج ١٣ / نافذة UCR)، فاتورة تجارية، قائمة تعبئة، بوليصة شحن، وشهادة منشأ. لا يُطلب رقم ACID الخاص بالاستيراد للصادرات.',
+    requiredDocs: [
+      'commercial_invoice',
+      'packing_list',
+      'bill_of_lading',
+      'certificate_of_origin',
+      'customs_declaration',
+    ],
+    actionGuidanceEn:
+      'Submit Export Declaration (Form 13 / UCR) before port cutoff, align Net ≤ Gross weight across Packing List and B/L, and attach preferential C/O (PAFTA / EUR.1) if applicable.',
+    actionGuidanceAr:
+      'قدّم بيان الصادر (نموذج ١٣ / UCR) قبل موعد إغلاق الميناء وطابق الوزن الصافي ≤ القائم وأرفق شهادة المنشأ التفضيلية (PAFTA / EUR.1) عند الانطباق.',
+    severity: 'warning',
   },
   {
     ruleId: 'VAL-NAFEZAH-ORIGIN-2026',
@@ -658,7 +690,7 @@ export function createDemoShipments(baseDate: Date = new Date()): ShipmentRecord
     destinationCountry: 'UAE',
     destinationPort: 'Jebel Ali Port (AEJEA)',
     incoterms: 'CIF',
-    hsCode: '8544.49',
+    hsCode: '8544.49.00.00.00',
     purposeCode: '',
     isServiceInvoice: false,
     goodsDescriptionEn: 'Insulated Copper Power Cables (1kV Industrial Grade)',
@@ -675,6 +707,10 @@ export function createDemoShipments(baseDate: Date = new Date()): ShipmentRecord
     etdDate: offsetIsoDate(9, baseDate),
     etaDate: offsetIsoDate(16, baseDate),
     docCutoffDate: offsetIsoDate(7, baseDate),
+    blNumber: 'BL-EGALY-9921',
+    vesselName: 'M/V NILE HARMONY',
+    acidOrLc: 'EXP-UCR-8841 / MIRSAL2-8841',
+    regime: 'COMMERCIAL_EXPORT',
   };
 
   // Scenario 2: TF-EG-KSA-2026-002 (Amber INCOMPLETE + Approaching Arrival)
@@ -704,6 +740,10 @@ export function createDemoShipments(baseDate: Date = new Date()): ShipmentRecord
     etdDate: offsetIsoDate(-2, baseDate),
     etaDate: offsetIsoDate(2, baseDate),
     docCutoffDate: offsetIsoDate(1, baseDate),
+    blNumber: 'BL-EGSOK-3120',
+    vesselName: 'M/V RED SEA TRADER',
+    acidOrLc: 'ZATCA-441029',
+    regime: 'COMMERCIAL_EXPORT',
   };
 
   // Scenario 3: TF-EG-EU-2026-003 (Red UNVERIFIED_OR_CONFLICT + Overdue Cutoff)
@@ -733,6 +773,10 @@ export function createDemoShipments(baseDate: Date = new Date()): ShipmentRecord
     etdDate: offsetIsoDate(1, baseDate),
     etaDate: offsetIsoDate(11, baseDate),
     docCutoffDate: offsetIsoDate(-1, baseDate),
+    blNumber: 'BL-EGPSD-7780',
+    vesselName: 'M/V EURO HORIZON',
+    acidOrLc: '',
+    regime: 'COMMERCIAL_EXPORT',
   };
 
   const verifiedAllFields = (fields: ShipmentFields) => {
@@ -763,7 +807,7 @@ export function createDemoShipments(baseDate: Date = new Date()): ShipmentRecord
           packing_list: { present: true, verified: true, fileName: 'PKL-2026-8841.xlsx', referenceNumber: 'PKL-8841' },
           bill_of_lading: { present: true, verified: true, fileName: 'BL-MSKU4829104.pdf', referenceNumber: 'BL-EGALY-9921' },
           certificate_of_origin: { present: true, verified: true, fileName: 'COO-PAFTA-8841.pdf', referenceNumber: 'COO-EG-44021' },
-          customs_declaration: { present: true, verified: true, fileName: 'ACID-MIRSAL2-8841.json', referenceNumber: 'ACID-9988112233' },
+          customs_declaration: { present: true, verified: true, fileName: 'EXP-MIRSAL2-8841.json', referenceNumber: 'MIRSAL2-AEJEA-8841' },
         }
       ),
       uploadedFiles: [],

@@ -545,7 +545,7 @@ function isSpecApplicable(
   if (spec.serviceMode === 'only' && !isService && regime !== 'SERVICE_EXPORT') return false;
   if (spec.serviceMode === 'omit' && (isService || regime === 'SERVICE_EXPORT')) return false;
   if (spec.freeZoneOnly && regime !== 'FREE_ZONE_IMPORT') return false;
-  if (spec.key === 'acidOrLc' && regime === 'FREE_ZONE_IMPORT') return false;
+  if (spec.key === 'acidOrLc' && (regime === 'FREE_ZONE_IMPORT' || regime === 'TRANSIT')) return false;
   return true;
 }
 
@@ -752,13 +752,22 @@ export function buildDynamicDocumentFieldGroups(
     let mismatchCount = 0;
 
     for (const spec of applicableSpecs) {
-      if (!claimedPrimaryKeys.has(spec.key)) {
-        claimedPrimaryKeys.add(spec.key);
-        primaryOwnerByKey.set(spec.key, {
+      const effectiveSpec: DynamicFieldSpec =
+        spec.key === 'acidOrLc' && evaluation.shipmentProfile && !evaluation.shipmentProfile.isAcidImportRequired
+          ? {
+              ...spec,
+              labelEn: 'Export UCR / Pre-Arrival / L/C Ref',
+              labelAr: 'مرجع بيان الصادر / الإقرار المسبق / الاعتماد',
+              placeholder: 'EXP-UCR-8841 / MIRSAL2-8841',
+            }
+          : spec;
+      if (!claimedPrimaryKeys.has(effectiveSpec.key)) {
+        claimedPrimaryKeys.add(effectiveSpec.key);
+        primaryOwnerByKey.set(effectiveSpec.key, {
           docNameEn: schema.nameEn,
           docNameAr: schema.nameAr,
         });
-        primaryFields.push(spec);
+        primaryFields.push(effectiveSpec);
       } else {
         const owner = primaryOwnerByKey.get(spec.key)!;
         const masterRaw = fields[spec.key];
@@ -839,6 +848,9 @@ export function buildDynamicDocumentFieldGroups(
       status = isVerifiedDoc ? 'COMPLETE' : 'UNVERIFIED';
     } else if (requiredPrimary.length === 0 && filledCount > 0) {
       status = isVerifiedDoc ? 'COMPLETE' : 'UNVERIFIED';
+    } else if (requiredPrimary.length === 0 && filledCount === 0 && crossRefFields.length > 0) {
+      const hasCrossRefMismatch = crossRefFields.some((c) => c.status === 'MISMATCH');
+      status = hasCrossRefMismatch ? 'CONFLICT' : isVerifiedDoc ? 'COMPLETE' : 'UNVERIFIED';
     }
 
     groups.push({

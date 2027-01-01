@@ -1701,49 +1701,6 @@ app.get('/api/tariff/duty', async (req: Request, res: Response) => {
   }
 });
 
-app.get('/api/presentation/download', async (req: Request, res: Response) => {
-  const lang: 'ar' | 'en' = String(req.query.lang || 'ar').toLowerCase() === 'en' ? 'en' : 'ar';
-  const langFilename = `TradeFlow-Agent-Pro-Presentation-2026-${lang}.html`;
-  const downloadName = `TradeFlow-Agent-Pro-Presentation-2026-${lang.toUpperCase()}.html`;
-  const candidates = [
-    path.resolve(__dirname, 'dist', langFilename),
-    path.resolve(__dirname, 'public', langFilename),
-  ];
-  const fsModule = await import('fs');
-  const found = candidates.find((p) => fsModule.existsSync(p));
-  if (!found) {
-    res.status(404).json({ error: 'Presentation file not found on server.' });
-    return;
-  }
-  res.setHeader('Content-Type', 'text/html; charset=utf-8');
-  res.setHeader('Content-Disposition', `attachment; filename="${downloadName}"`);
-  res.setHeader('Cache-Control', 'no-store');
-  res.sendFile(found);
-});
-
-app.get('/api/presentation/download-pptx', async (req: Request, res: Response) => {
-  const lang: 'ar' | 'en' = String(req.query.lang || 'ar').toLowerCase() === 'en' ? 'en' : 'ar';
-  const langFilename = `TradeFlow-Agent-Pro-Qualification-Deck-2026-${lang}.pptx`;
-  const downloadName = `TradeFlow-Agent-Pro-Qualification-Deck-2026-${lang.toUpperCase()}.pptx`;
-  const candidates = [
-    path.resolve(__dirname, 'dist', langFilename),
-    path.resolve(__dirname, 'public', langFilename),
-  ];
-  const fsModule = await import('fs');
-  const found = candidates.find((p) => fsModule.existsSync(p));
-  if (!found) {
-    res.status(404).json({ error: 'PowerPoint presentation file not found on server.' });
-    return;
-  }
-  res.setHeader(
-    'Content-Type',
-    'application/vnd.openxmlformats-officedocument.presentationml.presentation'
-  );
-  res.setHeader('Content-Disposition', `attachment; filename="${downloadName}"`);
-  res.setHeader('Cache-Control', 'no-store');
-  res.sendFile(found);
-});
-
 async function startServer() {
   if (process.env.NODE_ENV === 'production') {
     const distPath = path.resolve(__dirname, 'dist');

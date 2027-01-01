@@ -35,7 +35,64 @@ export interface DocumentChecklistItem {
   notesAr?: string;
 }
 
-export type TradeRegime = 'COMMERCIAL_IMPORT' | 'FREE_ZONE_IMPORT' | 'SERVICE_EXPORT';
+export type TradeRegime =
+  | 'COMMERCIAL_IMPORT'
+  | 'COMMERCIAL_EXPORT'
+  | 'FREE_ZONE_IMPORT'
+  | 'SERVICE_EXPORT'
+  | 'TRANSIT';
+
+export type TradeDirection =
+  | 'EXPORT_FROM_EGYPT'
+  | 'IMPORT_TO_EGYPT'
+  | 'FREE_ZONE'
+  | 'TRANSIT'
+  | 'SERVICE_CROSS_BORDER'
+  | 'CROSS_BORDER_TRADE';
+
+export type CargoClass =
+  | 'SERVICE'
+  | 'FREE_ZONE'
+  | 'AGRICULTURAL_FOOD'
+  | 'INDUSTRIAL_ELECTRICAL'
+  | 'METALS_MINERALS'
+  | 'CHEMICALS_PLASTICS'
+  | 'TEXTILES_APPAREL'
+  | 'GENERAL_CARGO';
+
+export type TransportMode = 'SEA' | 'AIR' | 'LAND' | 'DIGITAL_SERVICE';
+
+export interface ShipmentLegalProfile {
+  tradeDirection: TradeDirection;
+  cargoClass: CargoClass;
+  transportMode: TransportMode;
+  originCountryCode: string | null;
+  destinationCountryCode: string | null;
+  originCountryEn: string;
+  originCountryAr: string;
+  destinationCountryEn: string;
+  destinationCountryAr: string;
+  hsChapter: string;
+  isAgriFood: boolean;
+  isAcidImportRequired: boolean;
+  isSaberRequired: boolean;
+  isEur1RexRequired: boolean;
+  directionLabelEn: string;
+  directionLabelAr: string;
+  cargoLabelEn: string;
+  cargoLabelAr: string;
+  transportLabelEn: string;
+  transportLabelAr: string;
+  originFilingEn: string;
+  originFilingAr: string;
+  destinationFilingEn: string;
+  destinationFilingAr: string;
+  exemptDocs: Array<{
+    category: DocumentCategory;
+    reasonEn: string;
+    reasonAr: string;
+  }>;
+}
 
 export type OcrGateStatus = 'READY_FOR_MATCH' | 'OCR_CORRUPTED_REPROCESS_REQUIRED';
 
@@ -431,6 +488,7 @@ export interface ComplianceEvaluation {
   schedule: ScheduleUrgencyResult;
   canSpecialistApprove: boolean;
   requiresOverrideReason: boolean;
+  shipmentProfile?: ShipmentLegalProfile;
 }
 
 export interface AuditRecord {
@@ -503,4 +561,4 @@ export interface ShipmentRecord {
   overrideReason?: string;
 }
 
-export type ActiveTab = 'intake' | 'laws' | 'timeline' | 'audit' | 'settings' | 'pitch';
+export type ActiveTab = 'intake' | 'laws' | 'timeline' | 'audit' | 'settings';

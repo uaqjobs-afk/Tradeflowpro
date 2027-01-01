@@ -18,7 +18,9 @@ import {
   matchApplicableLaws,
   mergeRegulatoryLaws,
   reconcileCrossDocumentConsistency,
+  sanitizeCustomsLaws,
 } from './complianceEngine';
+import { buildShipmentLegalProfile } from './shipmentClassifier';
 import {
   crossAuditKeylessItems,
   extractDecisionReference,
@@ -1279,14 +1281,24 @@ describe('TradeFlow Agent Pro — Two-Phase Rule Pack Manager, HITL Approval & R
     expect(activatedPack.sourceType).toBe('Approved Draft JSON');
     expect(activatedState.rollbackHistory.length).toBe(1);
 
-    // AFTER activation: Scenario 1 now triggers UAE 12-digit HS tariff advisory and shifts to INCOMPLETE
+    // AFTER activation: Complete 12-digit demo Scenario 1 (8544.49.00.00.00) satisfies UAE 12-digit rule and stays READY 100%
     const afterUaeEv = evaluateShipmentCompliance(uae, activatedState.activeLaws, fixedIso);
     expect(afterUaeEv.matchedLaws.some((r) => r.ruleId === 'DRAFT-AE-ICP-12DIGIT-HS-2025')).toBe(
       true
     );
-    expect(afterUaeEv.issues.some((i) => i.code === 'RULE_PACK_12DIGIT_HS_ADVISORY')).toBe(true);
-    expect(afterUaeEv.verdict).toBe('INCOMPLETE');
-    expect(afterUaeEv.scorePercent).toBeLessThan(100);
+    expect(afterUaeEv.verdict).toBe('READY');
+    expect(afterUaeEv.scorePercent).toBe(100);
+    expect(afterUaeEv.issues.some((i) => i.code === 'RULE_PACK_12DIGIT_HS_ADVISORY')).toBe(false);
+
+    // Real/incomplete shipment with only 6-digit HS "8544.49" MUST STILL trigger RULE_PACK_12DIGIT_HS_ADVISORY and INCOMPLETE
+    const sixDigitUae = {
+      ...uae,
+      fields: { ...uae.fields, hsCode: '8544.49' },
+    };
+    const sixDigitEv = evaluateShipmentCompliance(sixDigitUae, activatedState.activeLaws, fixedIso);
+    expect(sixDigitEv.issues.some((i) => i.code === 'RULE_PACK_12DIGIT_HS_ADVISORY')).toBe(true);
+    expect(sixDigitEv.verdict).toBe('INCOMPLETE');
+    expect(sixDigitEv.scorePercent).toBeLessThan(100);
 
     // Scenario 3 (EU) matches newly activated EU dual-use & ICS2 R3 rules
     const afterEuEv = evaluateShipmentCompliance(eu, activatedState.activeLaws, fixedIso);
@@ -1906,13 +1918,21 @@ describe('TradeFlow Agent Pro — Maritime Sanitizer, OCR Gate, Multi-B/L Groupi
     expect(ev.issues[0]?.detailEn).not.toContain('clean-bl.txt');
   });
 
-  it('scopes EG-ACI-2026-01 strictly to COMMERCIAL_IMPORT while masking PII in Demo Redaction mode without touching B/L, vessel, HS, or weights', () => {
-    const commercialEgyptShipment = createBlankShipment();
-    commercialEgyptShipment.fields.regime = 'COMMERCIAL_IMPORT';
-    commercialEgyptShipment.fields.originCountry = 'Egypt';
-    commercialEgyptShipment.fields.destinationCountry = 'UAE';
-    const commercialLaws = matchApplicableLaws(commercialEgyptShipment.fields, INITIAL_CUSTOMS_LAWS);
-    expect(commercialLaws.some((r) => r.ruleId === 'EG-ACI-2026-01')).toBe(true);
+  it('scopes EG-ACI-2026-01 strictly to imports INTO Egypt (not exports from Egypt) while masking PII without touching B/L, vessel, HS, or weights', () => {
+    const exportFromEgypt = createBlankShipment();
+    exportFromEgypt.fields.regime = 'COMMERCIAL_EXPORT';
+    exportFromEgypt.fields.originCountry = 'Egypt';
+    exportFromEgypt.fields.destinationCountry = 'UAE';
+    const exportLaws = matchApplicableLaws(exportFromEgypt.fields, INITIAL_CUSTOMS_LAWS);
+    expect(exportLaws.some((r) => r.ruleId === 'EG-ACI-2026-01')).toBe(false);
+    expect(exportLaws.some((r) => r.ruleId === 'EG-EXPORT-2026-01')).toBe(true);
+
+    const importToEgypt = createBlankShipment();
+    importToEgypt.fields.regime = 'COMMERCIAL_IMPORT';
+    importToEgypt.fields.originCountry = 'China';
+    importToEgypt.fields.destinationCountry = 'Egypt';
+    const importLaws = matchApplicableLaws(importToEgypt.fields, INITIAL_CUSTOMS_LAWS);
+    expect(importLaws.some((r) => r.ruleId === 'EG-ACI-2026-01')).toBe(true);
 
     const rawText = [
       'B/L No: AEULPO2602',
@@ -2175,14 +2195,29 @@ describe('TradeFlow Agent Pro — Dynamic Document-Driven Fields & Legal Integri
     expect(svcKeys).not.toContain('grossWeightKg');
     expect(svcKeys).not.toContain('containerNumber');
 
-    // Scenario 1 (UAE READY) -> LEGALLY_INTEGRATED with zero hold/penalty risk
-    const [uae, , eu] = createDemoShipments(fixedDate);
+    // Scenario 1 (UAE READY) -> LEGALLY_INTEGRATED with zero hold/penalty risk, zero phytosanitary cert, all docs COMPLETE
+    const [uae, ksa, eu] = createDemoShipments(fixedDate);
     const uaeEv = evaluateShipmentCompliance(uae, INITIAL_CUSTOMS_LAWS, fixedIso);
     const uaeGroups = buildDynamicDocumentFieldGroups(uae, uaeEv);
     const uaeIntegrity = buildLegalIntegritySummary(uae, uaeEv, uaeGroups);
+    expect(uaeEv.verdict).toBe('READY');
+    expect(uaeEv.issues).toHaveLength(0);
+    expect(uaeEv.missingRequiredDocs).toHaveLength(0);
+    expect(uaeEv.matchedLaws.some((l) => l.ruleId === 'EG-EXPORT-2026-01')).toBe(true);
+    expect(uaeEv.matchedLaws.some((l) => l.ruleId === 'EG-ACI-2026-01')).toBe(false);
+    expect(uaeEv.matchedLaws.flatMap((l) => l.requiredDocs)).not.toContain('phytosanitary_cert');
+    expect(uae.fields.blNumber).toBe('BL-EGALY-9921');
+    expect(uae.fields.vesselName).toBe('M/V NILE HARMONY');
+    expect(uae.fields.acidOrLc).toBe('EXP-UCR-8841 / MIRSAL2-8841');
+    expect(uaeGroups.every((g) => g.status === 'COMPLETE')).toBe(true);
     expect(uaeIntegrity.integrityStatus).toBe('LEGALLY_INTEGRATED');
     expect(uaeIntegrity.hasPenaltyOrHoldRisk).toBe(false);
     expect(uaeIntegrity.missingDocCount).toBe(0);
+
+    // Scenario 2 (KSA INCOMPLETE) -> approaching ETA + missing SABER & COO
+    const ksaEv = evaluateShipmentCompliance(ksa, INITIAL_CUSTOMS_LAWS, fixedIso);
+    expect(ksaEv.verdict).toBe('INCOMPLETE');
+    expect(ksaEv.missingRequiredDocs.length).toBeGreaterThanOrEqual(2);
 
     // Scenario 3 (EU CONFLICT) -> CONFLICT_HOLD_RISK with hold/penalty warning
     const euEv = evaluateShipmentCompliance(eu, INITIAL_CUSTOMS_LAWS, fixedIso);
@@ -3957,8 +3992,24 @@ describe('Keyless Zero-API-Key Official Feed Parser & Cross-Source Audit', () =>
       severity: 'critical',
     };
     const lawsWithExtra = [extraLaw, ...INITIAL_CUSTOMS_LAWS];
-    const ev = evaluateShipmentCompliance(demoUae, lawsWithExtra, '2026-12-10');
-    const alerts = buildSystemAlertsForShipment(demoUae, ev, lawsWithExtra);
+    // Industrial HS 8544.49 must NOT trigger a phytosanitary missing-doc alert even for REG-UPD-99
+    const evIndustrial = evaluateShipmentCompliance(demoUae, lawsWithExtra, '2026-12-10');
+    const alertsIndustrial = buildSystemAlertsForShipment(demoUae, evIndustrial, lawsWithExtra);
+    expect(alertsIndustrial.some((a) => a.group === 'UNFIXED_ERROR' && a.descriptionAr.includes('الشهادة الصحية'))).toBe(false);
+    expect(evIndustrial.missingRequiredDocs).not.toContain('phytosanitary_cert');
+
+    // Agricultural HS 0805.10 SHOULD trigger the REG-UPD-99 missing-doc alert with UAE authority attribution
+    const agriUae = {
+      ...demoUae,
+      fields: {
+        ...demoUae.fields,
+        hsCode: '0805.10',
+        goodsDescriptionEn: 'Fresh Valencia Oranges',
+        goodsDescriptionAr: 'برتقال فالنسيا طازج',
+      },
+    };
+    const ev = evaluateShipmentCompliance(agriUae, lawsWithExtra, '2026-12-10');
+    const alerts = buildSystemAlertsForShipment(agriUae, ev, lawsWithExtra);
     const upd99Alert = alerts.find((a) => a.ruleId === 'REG-UPD-99' && a.group === 'LAW_UPDATE');
     expect(upd99Alert?.countryAr).toBe('الإمارات العربية المتحدة');
     expect(upd99Alert?.authorityAr).toContain('جمارك دبي');
@@ -4227,3 +4278,270 @@ describe('East Asia, South Asia & Eurasia Laws + L/C UCP 600 Discrepancy Checker
     expect(badReport.discrepancies.some((d) => d.id === 'lc-beneficiary')).toBe(true);
   });
 });
+
+describe('Port-Aware Shipment Classification, Legal Exemptions & Stale Law Sanitizer', () => {
+  it('classifies Egypt export (EGALY -> AEJEA, HS 8544.49) accurately and exempts quarantine, import ACID, SABER, and EUR.1', () => {
+    const [uae] = createDemoShipments(new Date('2026-12-10T00:00:00Z'));
+    const profile = buildShipmentLegalProfile(uae.fields);
+    expect(profile.tradeDirection).toBe('EXPORT_FROM_EGYPT');
+    expect(profile.cargoClass).toBe('INDUSTRIAL_ELECTRICAL');
+    expect(profile.transportMode).toBe('SEA');
+    expect(profile.originCountryCode).toBe('EG');
+    expect(profile.destinationCountryCode).toBe('AE');
+    expect(profile.isAgriFood).toBe(false);
+    expect(profile.isAcidImportRequired).toBe(false);
+    expect(profile.isSaberRequired).toBe(false);
+    expect(profile.isEur1RexRequired).toBe(false);
+    const exemptCats = profile.exemptDocs.map((d) => d.category);
+    expect(exemptCats).toContain('phytosanitary_cert');
+    expect(exemptCats).toContain('saber_conformity');
+    expect(exemptCats).toContain('eur1_rex_declaration');
+
+    const laws = matchApplicableLaws(uae.fields, INITIAL_CUSTOMS_LAWS);
+    expect(laws.some((l) => l.ruleId === 'EG-EXPORT-2026-01')).toBe(true);
+    expect(laws.some((l) => l.ruleId === 'UAE-GCC-PAFTA-2026')).toBe(true);
+    expect(laws.some((l) => l.ruleId === 'EG-ACI-2026-01')).toBe(false);
+    expect(laws.some((l) => l.ruleId === 'AGRI-PHYTO-2026-04')).toBe(false);
+  });
+
+  it('infers countries from port LOCODEs even when country names are omitted and enforces import ACID only for Egypt imports', () => {
+    const egImport = createBlankShipment();
+    egImport.fields.regime = 'COMMERCIAL_IMPORT';
+    egImport.fields.originCountry = '';
+    egImport.fields.originPort = 'Shanghai Port (CNSHA)';
+    egImport.fields.destinationCountry = '';
+    egImport.fields.destinationPort = 'Alexandria Port (EGALY)';
+    egImport.fields.hsCode = '8544.49';
+    const profile = buildShipmentLegalProfile(egImport.fields);
+    expect(profile.originCountryCode).toBe('CN');
+    expect(profile.destinationCountryCode).toBe('EG');
+    expect(profile.tradeDirection).toBe('IMPORT_TO_EGYPT');
+    expect(profile.isAcidImportRequired).toBe(true);
+    const laws = matchApplicableLaws(egImport.fields, INITIAL_CUSTOMS_LAWS);
+    expect(laws.some((l) => l.ruleId === 'EG-ACI-2026-01')).toBe(true);
+    expect(laws.some((l) => l.ruleId === 'CN-GACC-EXPORT-2026')).toBe(true);
+    expect(laws.some((l) => l.ruleId === 'EG-EXPORT-2026-01')).toBe(false);
+    expect(laws.flatMap((l) => l.requiredDocs)).not.toContain('phytosanitary_cert');
+  });
+
+  it('differentiates agricultural vs non-regulated industrial, transit, and air shipments accurately', () => {
+    const agri = createBlankShipment();
+    agri.fields.regime = 'COMMERCIAL_EXPORT';
+    agri.fields.originPort = 'Alexandria Port (EGALY)';
+    agri.fields.destinationPort = 'Hamburg Port (DEHAM)';
+    agri.fields.hsCode = '0805.10';
+    expect(buildShipmentLegalProfile(agri.fields).isAgriFood).toBe(true);
+    expect(
+      matchApplicableLaws(agri.fields, INITIAL_CUSTOMS_LAWS).flatMap((l) => l.requiredDocs)
+    ).toContain('phytosanitary_cert');
+
+    const ksaPaper = createBlankShipment();
+    ksaPaper.fields.regime = 'COMMERCIAL_EXPORT';
+    ksaPaper.fields.originPort = 'Ain Sokhna (EGSOK)';
+    ksaPaper.fields.destinationPort = 'Jeddah (SAJED)';
+    ksaPaper.fields.hsCode = '4819.10';
+    const ksaPaperProfile = buildShipmentLegalProfile(ksaPaper.fields);
+    expect(ksaPaperProfile.isSaberRequired).toBe(false);
+    expect(
+      matchApplicableLaws(ksaPaper.fields, INITIAL_CUSTOMS_LAWS).flatMap((l) => l.requiredDocs)
+    ).not.toContain('saber_conformity');
+
+    const transit = createBlankShipment();
+    transit.fields.regime = 'TRANSIT';
+    transit.fields.originPort = 'CNSHA';
+    transit.fields.destinationPort = 'EGPSD';
+    transit.fields.hsCode = '8544.49';
+    const transitProfile = buildShipmentLegalProfile(transit.fields);
+    expect(transitProfile.tradeDirection).toBe('TRANSIT');
+    expect(transitProfile.isAcidImportRequired).toBe(false);
+    expect(
+      matchApplicableLaws(transit.fields, INITIAL_CUSTOMS_LAWS).some(
+        (l) => l.ruleId === 'EG-ACI-2026-01'
+      )
+    ).toBe(false);
+
+    const airImport = createBlankShipment();
+    airImport.fields.regime = 'COMMERCIAL_IMPORT';
+    airImport.fields.originPort = 'Dubai Airport (AEDXB)';
+    airImport.fields.destinationPort = 'Cairo Int Airport (EGCAI)';
+    airImport.fields.hsCode = '8517.62';
+    const airProfile = buildShipmentLegalProfile(airImport.fields);
+    expect(airProfile.transportMode).toBe('AIR');
+    expect(airProfile.destinationFilingEn).toContain('8h');
+  });
+
+  it('sanitizes stale persisted REG-UPD phytosanitary rules on industrial HS codes and upgrades legacy EG-ACI wildcard rule', () => {
+    const staleToxicRules: CustomsLawRule[] = [
+      {
+        ruleId: 'REG-UPD-99',
+        jurisdiction: 'UAE',
+        titleEn: 'Old Emergency Rule',
+        titleAr: 'قاعدة قديمة خاطئة',
+        hsPrefixes: ['85'],
+        cargoScope: 'physical',
+        destinationCountries: ['UAE'],
+        effectiveDate: '2026-12-01',
+        lastUpdated: '2026-12-01',
+        isRecentUpdate: true,
+        updateSummaryEn: 'Erroneous phyto rule for HS 85.',
+        updateSummaryAr: 'قاعدة حجر زراعي خاطئة للبند 85.',
+        requiredDocs: ['certificate_of_origin', 'phytosanitary_cert'],
+        actionGuidanceEn: 'Upload phyto.',
+        actionGuidanceAr: 'ارفع شهادة زراعية.',
+        severity: 'critical',
+      },
+      {
+        ruleId: 'EG-ACI-2026-01',
+        jurisdiction: 'Egypt Export',
+        jurisdictionRole: 'export',
+        titleEn: 'Legacy wildcard ACID rule',
+        titleAr: 'قاعدة قديمة',
+        hsPrefixes: ['*'],
+        originCountries: ['Egypt', '*'],
+        destinationCountries: ['*'],
+        effectiveDate: '2026-01-01',
+        lastUpdated: '2026-01-01',
+        isRecentUpdate: false,
+        updateSummaryEn: '',
+        updateSummaryAr: '',
+        requiredDocs: ['customs_declaration'],
+        actionGuidanceEn: '',
+        actionGuidanceAr: '',
+        severity: 'critical',
+      },
+    ];
+
+    const res = sanitizeCustomsLaws(staleToxicRules);
+    expect(res.modified).toBe(true);
+    expect(res.laws.some((r) => r.ruleId === 'REG-UPD-99')).toBe(false);
+    expect(res.laws.some((r) => r.ruleId === 'EG-EXPORT-2026-01')).toBe(true);
+    const upgradedAci = res.laws.find((r) => r.ruleId === 'EG-ACI-2026-01')!;
+    expect(upgradedAci.jurisdictionRole).toBe('import');
+    expect(upgradedAci.destinationCountries).toEqual(['Egypt', 'EG']);
+  });
+
+  it('scopes v2026.12-regulatory-sync DRAFT-* rules accurately so TF-EG-UAE-2026-001 never gets import ACI, transit, or phytosanitary requirements', () => {
+    const initial = createInitialRulePackState();
+    const { nextState: activated } = approveAndActivateDraftPack(initial, 'Compliance Officer');
+    const [uae] = createDemoShipments(new Date('2026-12-10T00:00:00Z'));
+
+    // 1. Egypt -> UAE industrial sea export under v2026.12-regulatory-sync:
+    //    NO import ACI, NO transit circular, NO phytosanitary cert, full 12-digit HS -> READY 100% (5/5 docs complete!)
+    const uaeEv = evaluateShipmentCompliance(uae, activated.activeLaws, '2026-12-10');
+    const matchedIds = uaeEv.matchedLaws.map((l) => l.ruleId);
+    expect(matchedIds).toContain('EG-EXPORT-2026-01');
+    expect(matchedIds).toContain('VAL-NAFEZAH-ORIGIN-2026');
+    expect(matchedIds).toContain('UAE-GCC-PAFTA-2026');
+    expect(matchedIds).toContain('DRAFT-AE-ICP-12DIGIT-HS-2025');
+    expect(matchedIds).not.toContain('DRAFT-EG-ECA-ACI-AIR-2026');
+    expect(matchedIds).not.toContain('DRAFT-EG-ECA-TRANSIT-CIRC19-2026');
+    expect(matchedIds).not.toContain('DRAFT-INTL-WCO-IPPC-UN-2026');
+    expect(uaeEv.missingRequiredDocs).toEqual([]);
+    expect(uaeEv.verdict).toBe('READY');
+    expect(uaeEv.scorePercent).toBe(100);
+    expect(uaeEv.matchedLaws.flatMap((l) => l.requiredDocs)).not.toContain('phytosanitary_cert');
+
+    // 2. Egypt IMPORT (China -> Alexandria) SHOULD match DRAFT-EG-ECA-ACI-AIR-2026
+    const egyptImportFields = {
+      ...uae.fields,
+      regime: 'COMMERCIAL_IMPORT' as const,
+      originCountry: 'China',
+      originPort: 'Shanghai Port (CNSHA)',
+      destinationCountry: 'Egypt',
+      destinationPort: 'Alexandria Port (EGALY)',
+    };
+    const egImportIds = matchApplicableLaws(egyptImportFields, activated.activeLaws).map((r) => r.ruleId);
+    expect(egImportIds).toContain('DRAFT-EG-ECA-ACI-AIR-2026');
+    expect(egImportIds).not.toContain('DRAFT-EG-ECA-TRANSIT-CIRC19-2026');
+
+    // 3. Indirect TRANSIT SHOULD match DRAFT-EG-ECA-TRANSIT-CIRC19-2026 and NOT import ACI
+    const transitIds = matchApplicableLaws(
+      { ...uae.fields, regime: 'TRANSIT' as const },
+      activated.activeLaws
+    ).map((r) => r.ruleId);
+    expect(transitIds).toContain('DRAFT-EG-ECA-TRANSIT-CIRC19-2026');
+    expect(transitIds).not.toContain('DRAFT-EG-ECA-ACI-AIR-2026');
+
+    // 4. Agricultural cargo (HS 0805.10) SHOULD match DRAFT-INTL-WCO-IPPC-UN-2026
+    const agriIds = matchApplicableLaws(
+      { ...uae.fields, hsCode: '0805.10', goodsDescriptionEn: 'Fresh Oranges' },
+      activated.activeLaws
+    ).map((r) => r.ruleId);
+    expect(agriIds).toContain('DRAFT-INTL-WCO-IPPC-UN-2026');
+
+    // 5. sanitizeCustomsLaws repairs legacy persisted DRAFT-* rules from localStorage / IndexedDB
+    const legacyDraftRules: CustomsLawRule[] = [
+      {
+        ruleId: 'DRAFT-EG-ECA-ACI-AIR-2026',
+        jurisdiction: 'Egypt',
+        jurisdictionRole: 'export',
+        titleEn: 'Old Draft ACI',
+        titleAr: 'قديم',
+        hsPrefixes: ['*'],
+        originCountries: ['Egypt', 'EG'],
+        destinationCountries: ['*'],
+        cargoScope: 'physical',
+        effectiveDate: '2026-01-01',
+        lastUpdated: '2026-12-18',
+        isRecentUpdate: true,
+        updateSummaryEn: '',
+        updateSummaryAr: '',
+        requiredDocs: ['commercial_invoice', 'customs_declaration'],
+        actionGuidanceEn: '',
+        actionGuidanceAr: '',
+        severity: 'critical',
+      },
+      {
+        ruleId: 'DRAFT-EG-ECA-TRANSIT-CIRC19-2026',
+        jurisdiction: 'Egypt',
+        jurisdictionRole: 'cross_border',
+        titleEn: 'Old Draft Transit',
+        titleAr: 'قديم',
+        hsPrefixes: ['*'],
+        originCountries: ['*'],
+        destinationCountries: ['*'],
+        effectiveDate: '2026-01-01',
+        lastUpdated: '2026-12-18',
+        isRecentUpdate: true,
+        updateSummaryEn: '',
+        updateSummaryAr: '',
+        requiredDocs: ['bill_of_lading'],
+        actionGuidanceEn: '',
+        actionGuidanceAr: '',
+        severity: 'info',
+      },
+      {
+        ruleId: 'DRAFT-INTL-WCO-IPPC-UN-2026',
+        jurisdiction: 'Global',
+        jurisdictionRole: 'cross_border',
+        titleEn: 'Old Draft IPPC',
+        titleAr: 'قديم',
+        hsPrefixes: ['*'],
+        originCountries: ['*'],
+        destinationCountries: ['*'],
+        effectiveDate: '2026-01-01',
+        lastUpdated: '2026-12-18',
+        isRecentUpdate: true,
+        updateSummaryEn: '',
+        updateSummaryAr: '',
+        requiredDocs: ['phytosanitary_cert'],
+        actionGuidanceEn: '',
+        actionGuidanceAr: '',
+        severity: 'info',
+      },
+    ];
+    const repaired = sanitizeCustomsLaws(legacyDraftRules);
+    expect(repaired.modified).toBe(true);
+    const repairedAci = repaired.laws.find((r) => r.ruleId === 'DRAFT-EG-ECA-ACI-AIR-2026')!;
+    expect(repairedAci.jurisdictionRole).toBe('import');
+    expect(repairedAci.destinationCountries).toEqual(['Egypt', 'EG']);
+    expect(repairedAci.regimeScope).toEqual(['COMMERCIAL_IMPORT']);
+    const repairedTransit = repaired.laws.find((r) => r.ruleId === 'DRAFT-EG-ECA-TRANSIT-CIRC19-2026')!;
+    expect(repairedTransit.regimeScope).toEqual(['TRANSIT']);
+    const repairedIppc = repaired.laws.find((r) => r.ruleId === 'DRAFT-INTL-WCO-IPPC-UN-2026')!;
+    expect(repairedIppc.hsPrefixes).not.toContain('*');
+    expect(repairedIppc.hsPrefixes).toContain('08');
+    expect(repairedIppc.hsPrefixes).not.toContain('85');
+  });
+});
+
