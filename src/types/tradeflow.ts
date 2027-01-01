@@ -435,7 +435,7 @@ export interface RegulatorySyncState {
 export interface ComplianceIssue {
   id: string;
   code: string;
-  severity: 'error' | 'warning';
+  severity: 'error' | 'warning' | 'info';
   field?: keyof ShipmentFields;
   docCategory?: DocumentCategory;
   titleEn: string;

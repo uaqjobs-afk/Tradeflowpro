@@ -182,10 +182,64 @@ export function sanitizeCustomsLaws(rawLaws: CustomsLawRule[]): {
   return { laws: cleaned, modified };
 }
 
+export function isShipmentAwaitingIntake(shipment: ShipmentRecord): boolean {
+  const f = shipment.fields;
+  const hasUploaded = Boolean(shipment.uploadedFiles && shipment.uploadedFiles.length > 0);
+  const hasSegments = Boolean(shipment.documentSegments && shipment.documentSegments.length > 0);
+  const hasPresentDoc = shipment.documents.some((d) => d.present);
+  if (hasUploaded || hasSegments || hasPresentDoc) return false;
+  if (
+    Boolean(f.isServiceInvoice) ||
+    f.regime === 'SERVICE_EXPORT' ||
+    f.regime === 'FREE_ZONE_IMPORT' ||
+    f.regime === 'TRANSIT'
+  ) {
+    return false;
+  }
+  const hasText = [
+    f.originCountry,
+    f.originPort,
+    f.destinationCountry,
+    f.destinationPort,
+    f.hsCode,
+    f.purposeCode,
+    f.exporterName,
+    f.importerName,
+    f.invoiceNumber,
+    f.goodsDescriptionEn,
+    f.goodsDescriptionAr,
+    f.blNumber,
+    f.freeZoneFormRef,
+    f.acidOrLc,
+  ].some((v) => typeof v === 'string' && v.trim().length > 0);
+  const hasNumeric =
+    f.invoiceTotal !== null ||
+    f.packingListValue !== null ||
+    f.grossWeightKg !== null ||
+    f.netWeightKg !== null;
+  return !hasText && !hasNumeric;
+}
+
 export function matchApplicableLaws(
   fields: ShipmentFields,
   laws: CustomsLawRule[]
 ): CustomsLawRule[] {
+  const hasAnyRouteOrCargo =
+    Boolean(fields.originCountry?.trim()) ||
+    Boolean(fields.originPort?.trim()) ||
+    Boolean(fields.destinationCountry?.trim()) ||
+    Boolean(fields.destinationPort?.trim()) ||
+    Boolean(fields.hsCode?.trim()) ||
+    Boolean(fields.purposeCode?.trim()) ||
+    Boolean(fields.isServiceInvoice) ||
+    Boolean(fields.freeZoneFormRef?.trim()) ||
+    fields.regime === 'FREE_ZONE_IMPORT' ||
+    fields.regime === 'TRANSIT' ||
+    fields.regime === 'SERVICE_EXPORT';
+  if (!hasAnyRouteOrCargo) {
+    return [];
+  }
+
   const profile = buildShipmentLegalProfile(fields);
   const cleanHs = fields.hsCode.replace(/[^0-9]/g, '');
   const cleanPurpose = (fields.purposeCode || '').trim().toUpperCase();
@@ -1196,6 +1250,43 @@ export function evaluateShipmentCompliance(
 ): ComplianceEvaluation {
   const { fields, fieldVerification } = shipment;
   const shipmentProfile = buildShipmentLegalProfile(fields);
+  if (isShipmentAwaitingIntake(shipment)) {
+    const idleDocs = shipment.documents.map((d) => ({ ...d, required: false }));
+    const emptySchedule = calculateScheduleUrgency(fields, referenceDate);
+    const awaitingIssue: ComplianceIssue = {
+      id: 'issue-awaiting-intake',
+      code: 'AWAITING_INTAKE',
+      severity: 'info',
+      titleEn: 'Awaiting Document Upload or Shipment Details',
+      titleAr: 'بانتظار رفع المستندات أو إدخال بيانات الشحنة',
+      detailEn:
+        'No documents have been uploaded and no origin, destination, HS code, or invoice details have been entered yet. Applicable laws, required documents, and compliance checks activate automatically once data is provided.',
+      detailAr:
+        'لم يتم رفع أي مستندات أو إدخال بلد الشحن أو الوصول أو البند الجمركي أو بيانات الفاتورة بعد. ستُحدَّد القوانين المنطبقة والمستندات المطلوبة وتُفحَص الأخطاء تلقائياً بمجرد رفع مستند أو إدخال البيانات.',
+      remediationEn:
+        'Upload shipping documents (Invoice, Packing List, B/L, C/O) or enter Origin, Destination, and HS Code to begin compliance review.',
+      remediationAr:
+        'ارفع مستندات الشحنة (الفاتورة، قائمة التعبئة، بوليصة الشحن، شهادة المنشأ) أو أدخل بلد الشحن والوصول ورمز HS لبدء الفحص.',
+    };
+    return {
+      verdict: 'INCOMPLETE',
+      scorePercent: 0,
+      isNumericScoreBlocked: false,
+      ocrGateStatus: 'READY_FOR_MATCH',
+      quarantinedFiles: [],
+      blGroups: [],
+      issues: [awaitingIssue],
+      matchedLaws: [],
+      dualCountry: evaluateDualCountryCompliance(fields, idleDocs, [awaitingIssue], []),
+      crossDocComparisons: [],
+      missingRequiredDocs: [],
+      unverifiedItemsCount: 0,
+      schedule: emptySchedule,
+      canSpecialistApprove: false,
+      requiresOverrideReason: true,
+      shipmentProfile,
+    };
+  }
   const cleanHsInit = fields.hsCode.replace(/[^0-9]/g, '');
   const cleanPurposeInit = (fields.purposeCode || '').trim();
   const isFreeZone =

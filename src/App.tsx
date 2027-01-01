@@ -2298,7 +2298,9 @@ export default function App() {
           <div
             data-testid="clearance-summary-verdict"
             className={`inline-flex items-center gap-2 rounded-lg border px-3 py-1.5 text-xs font-bold whitespace-nowrap shrink-0 ${
-              activeEvaluation.verdict === 'READY'
+              activeEvaluation.issues.some((i) => i.code === 'AWAITING_INTAKE')
+                ? 'border-slate-300 bg-slate-50 text-slate-800'
+                : activeEvaluation.verdict === 'READY'
                 ? 'border-emerald-500 bg-emerald-50 text-emerald-900'
                 : activeEvaluation.verdict === 'INCOMPLETE'
                 ? 'border-amber-500 bg-amber-50 text-amber-900'
@@ -2306,7 +2308,13 @@ export default function App() {
             }`}
           >
             <span>
-              {isAr ? localizeVerdictAr(activeEvaluation.verdict) : activeEvaluation.verdict}
+              {activeEvaluation.issues.some((i) => i.code === 'AWAITING_INTAKE')
+                ? isAr
+                  ? 'بانتظار الإدخال'
+                  : 'AWAITING INTAKE'
+                : isAr
+                ? localizeVerdictAr(activeEvaluation.verdict)
+                : activeEvaluation.verdict}
             </span>
             <span aria-hidden="true">·</span>
             <span className="font-mono-tabular">

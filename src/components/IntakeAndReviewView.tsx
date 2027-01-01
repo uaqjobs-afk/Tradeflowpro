@@ -262,6 +262,7 @@ export function IntakeAndReviewView({
     rotationDeg: 0,
   });
   const [showAllManualFields, setShowAllManualFields] = useState(false);
+  const [manualEntryOpen, setManualEntryOpen] = useState(false);
   const [ocrProgress, setOcrProgress] = useState<{
     active: boolean;
     pct: number;
@@ -278,6 +279,7 @@ export function IntakeAndReviewView({
     setIntakeFeedback(null);
     setPasteText('');
     setShowAllManualFields(false);
+    setManualEntryOpen(false);
     setRoiDraft({ xPct: 0, yPct: 0, wPct: 100, hPct: 100, rotationDeg: 0 });
   }, [shipment.id]);
 
@@ -626,25 +628,31 @@ export function IntakeAndReviewView({
     );
   };
 
-  const verdictStyle =
-    evaluation.verdict === 'READY'
-      ? 'border-emerald-500 bg-emerald-50 text-emerald-900'
-      : evaluation.verdict === 'INCOMPLETE'
-      ? 'border-amber-500 bg-amber-50 text-amber-900'
-      : 'border-red-500 bg-red-50 text-red-900';
+  const isAwaitingIntake = evaluation.issues.some((i) => i.code === 'AWAITING_INTAKE');
 
-  const verdictLabel =
-    evaluation.verdict === 'READY'
-      ? isAr
-        ? 'جاهز للتخليص'
-        : 'READY FOR CLEARANCE'
-      : evaluation.verdict === 'INCOMPLETE'
-      ? isAr
-        ? 'غير مكتمل — يتطلب استكمال'
-        : 'INCOMPLETE — ACTION REQUIRED'
-      : isAr
-      ? 'تعارض / غير متحقق'
-      : 'UNVERIFIED OR CONFLICT';
+  const verdictStyle = isAwaitingIntake
+    ? 'border-slate-300 bg-slate-50 text-slate-900'
+    : evaluation.verdict === 'READY'
+    ? 'border-emerald-500 bg-emerald-50 text-emerald-900'
+    : evaluation.verdict === 'INCOMPLETE'
+    ? 'border-amber-500 bg-amber-50 text-amber-900'
+    : 'border-red-500 bg-red-50 text-red-900';
+
+  const verdictLabel = isAwaitingIntake
+    ? isAr
+      ? 'بانتظار رفع المستندات أو البيانات'
+      : 'AWAITING DOCUMENTS / DETAILS'
+    : evaluation.verdict === 'READY'
+    ? isAr
+      ? 'جاهز للتخليص'
+      : 'READY FOR CLEARANCE'
+    : evaluation.verdict === 'INCOMPLETE'
+    ? isAr
+      ? 'غير مكتمل — يتطلب استكمال'
+      : 'INCOMPLETE — ACTION REQUIRED'
+    : isAr
+    ? 'تعارض / غير متحقق'
+    : 'UNVERIFIED OR CONFLICT';
 
   const inspectedFile =
     shipment.uploadedFiles.find((f) => f.id === selectedFileId) ||
@@ -1789,7 +1797,9 @@ export function IntakeAndReviewView({
           <div
             data-testid="legal-integrity-summary"
             className={`mb-4 rounded-xl border p-4 ${
-              legalIntegrity.integrityStatus === 'CONFLICT_HOLD_RISK'
+              isAwaitingIntake
+                ? 'border-slate-200 bg-slate-50/70'
+                : legalIntegrity.integrityStatus === 'CONFLICT_HOLD_RISK'
                 ? 'border-red-300 bg-red-50/60'
                 : legalIntegrity.integrityStatus === 'REQUIRES_COMPLETION'
                 ? 'border-amber-300 bg-amber-50/60'
@@ -1798,7 +1808,9 @@ export function IntakeAndReviewView({
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                {legalIntegrity.integrityStatus === 'LEGALLY_INTEGRATED' ? (
+                {isAwaitingIntake ? (
+                  <FileText className="h-5 w-5 text-slate-600" aria-hidden="true" />
+                ) : legalIntegrity.integrityStatus === 'LEGALLY_INTEGRATED' ? (
                   <ShieldCheck className="h-5 w-5 text-emerald-700" aria-hidden="true" />
                 ) : legalIntegrity.integrityStatus === 'CONFLICT_HOLD_RISK' ? (
                   <ShieldAlert className="h-5 w-5 text-red-700" aria-hidden="true" />
@@ -1806,7 +1818,11 @@ export function IntakeAndReviewView({
                   <AlertTriangle className="h-5 w-5 text-amber-700" aria-hidden="true" />
                 )}
                 <span className="text-sm font-semibold text-slate-900">
-                  {legalIntegrity.integrityStatus === 'LEGALLY_INTEGRATED'
+                  {isAwaitingIntake
+                    ? isAr
+                      ? 'بانتظار رفع المستندات أو إدخال المسار والبند الجمركي لتفعيل الفحص'
+                      : 'Awaiting Documents or Route / HS Details to Activate Compliance Checks'
+                    : legalIntegrity.integrityStatus === 'LEGALLY_INTEGRATED'
                     ? isAr
                       ? 'المستندات متكاملة ومتطابقة قانونياً وجاهزة للتخليص'
                       : 'Legally Integrated & Cross-Matched Shipment Packet'
@@ -1919,8 +1935,37 @@ export function IntakeAndReviewView({
           </div>
 
           {/* Dynamic Per-Document Field Groups */}
-          <div data-testid="dynamic-doc-field-groups" className="flex flex-col gap-4">
-            {dynamicDocGroups.map((group: DynamicDocumentFieldGroup) => {
+          {isAwaitingIntake && !manualEntryOpen ? (
+            <div
+              data-testid="awaiting-docs-empty-fields"
+              className="flex flex-col items-center justify-center rounded-xl border border-dashed border-slate-300 bg-slate-50/70 px-5 py-8 text-center"
+            >
+              <FileText className="h-7 w-7 text-slate-400" aria-hidden="true" />
+              <h3 className="mt-2.5 text-sm font-semibold text-slate-900">
+                {isAr
+                  ? 'لم يتم رفع أي مستندات بعد — ستظهر الحقول تلقائياً حسب المستند'
+                  : 'No Documents Uploaded Yet — Fields Appear Dynamically After Upload'}
+              </h3>
+              <p className="mt-1 max-w-lg text-xs leading-relaxed text-slate-600">
+                {isAr
+                  ? 'ارفع فاتورة تجارية أو قائمة تعبئة أو بوليصة شحن أو شهادة منشأ في القسم 1 أعلاه. ستظهر هنا فقط الحقول الخاصة بالمستندات المرفوعة والبيانات المستخرجة منها مع مطابقة القوانين تلقائياً.'
+                  : 'Upload a Commercial Invoice, Packing List, Bill of Lading, or Certificate of Origin in Section 1 above. Only the fields belonging to your uploaded documents and extracted data will appear here.'}
+              </p>
+              <button
+                type="button"
+                data-testid="open-manual-entry-btn"
+                onClick={() => setManualEntryOpen(true)}
+                className="mt-4 inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 transition-colors hover:bg-slate-100"
+              >
+                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>
+                  {isAr ? 'إدخال بيانات الشحنة يدوياً' : 'Enter Shipment Details Manually'}
+                </span>
+              </button>
+            </div>
+          ) : (
+            <div data-testid="dynamic-doc-field-groups" className="flex flex-col gap-4">
+              {dynamicDocGroups.map((group: DynamicDocumentFieldGroup) => {
               const isMissingDoc = group.groupKind === 'missing_required_doc';
               const isConflict = group.status === 'CONFLICT';
               const isComplete = group.status === 'COMPLETE';
@@ -2107,10 +2152,11 @@ export function IntakeAndReviewView({
                 </div>
               );
             })}
-          </div>
+            </div>
+          )}
 
           {/* Toggle for any remaining optional/manual fields not tied to active shipment documents */}
-          {unclaimedManualSpecs.length > 0 && (
+          {(!isAwaitingIntake || manualEntryOpen) && unclaimedManualSpecs.length > 0 && (
             <div className="mt-4">
               <button
                 type="button"
@@ -2253,6 +2299,10 @@ export function IntakeAndReviewView({
                         <span>
                           {doc.present
                             ? doc.fileName || (isAr ? 'مرفق' : 'Attached')
+                            : isAwaitingIntake && !doc.required
+                            ? isAr
+                              ? 'لم يُرفع بعد'
+                              : 'Not uploaded yet'
                             : isAr
                             ? 'غير مرفق'
                             : 'Missing'}
@@ -2279,6 +2329,8 @@ export function IntakeAndReviewView({
                       className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
                         doc.present
                           ? 'border-slate-300 bg-white text-slate-800 hover:bg-slate-50'
+                          : isAwaitingIntake && !doc.required
+                          ? 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
                           : 'border-amber-500 bg-amber-100 text-amber-900 hover:bg-amber-200'
                       }`}
                     >
@@ -2362,7 +2414,9 @@ export function IntakeAndReviewView({
               </div>
               <h3 className="mt-1 text-lg font-bold">{verdictLabel}</h3>
             </div>
-            {evaluation.verdict === 'READY' ? (
+            {isAwaitingIntake ? (
+              <FileText className="h-7 w-7 shrink-0 text-slate-500" aria-hidden="true" />
+            ) : evaluation.verdict === 'READY' ? (
               <CheckCircle2 className="h-7 w-7 shrink-0 text-emerald-700" aria-hidden="true" />
             ) : evaluation.verdict === 'INCOMPLETE' ? (
               <AlertTriangle className="h-7 w-7 shrink-0 text-amber-700" aria-hidden="true" />
@@ -2454,12 +2508,15 @@ export function IntakeAndReviewView({
             <div className="mt-4 flex flex-col gap-3">
               {evaluation.issues.map((issue) => {
                 const isErr = issue.severity === 'error';
+                const isInfo = issue.severity === 'info';
                 return (
                   <div
                     key={issue.id}
                     className={`rounded-lg border p-3.5 text-xs ${
                       isErr
                         ? 'border-red-500 bg-red-50 text-red-900'
+                        : isInfo
+                        ? 'border-slate-300 bg-slate-50 text-slate-800'
                         : 'border-amber-500 bg-amber-50 text-amber-900'
                     }`}
                   >

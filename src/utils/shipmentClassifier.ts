@@ -312,6 +312,15 @@ export function buildShipmentLegalProfile(fields: ShipmentFields): ShipmentLegal
 
   const originCode = originInfo?.code || null;
   const destCode = destInfo?.code || null;
+  const hasRoute = Boolean(originCode || destCode);
+  const hasHs = cleanHs.length >= 2;
+  const hasTransportHint =
+    Boolean(originInfo?.portMode || destInfo?.portMode) ||
+    Boolean((fields.blNumber || '').trim() || (fields.containerNumber || '').trim()) ||
+    /\b(awb|mawb|hawb|air\s*waybill|airport|air\s*freight|cmr|road|truck|overland|land\s*border|مطار|شحن\s*جوي|شحن\s*بري|منفذ\s*بري|port|vessel|sea|ocean|ميناء|بحري)\b/i.test(
+      `${fields.originPort || ''} ${fields.destinationPort || ''} ${fields.vesselName || ''}`
+    );
+
   const cargoClass = classifyCargoFromHsAndRegime(fields, isService, isFreeZone);
   const transportMode = detectTransportMode(fields, isService, originInfo?.portMode, destInfo?.portMode);
 
@@ -369,6 +378,12 @@ export function buildShipmentLegalProfile(fields: ShipmentFields): ShipmentLegal
       return {
         en: 'Transit Manifest & Electronic Seal (ACID-Exempt)',
         ar: 'بيان ترانزيت وأختام إلكترونية (معفى من ACID)',
+      };
+    }
+    if (!originCode) {
+      return {
+        en: 'Awaiting Origin / Loading Port',
+        ar: 'بانتظار تحديد بلد/ميناء الشحن',
       };
     }
     if (originCode === 'EG') {
@@ -451,47 +466,50 @@ export function buildShipmentLegalProfile(fields: ShipmentFields): ShipmentLegal
     if (destCode === 'IN') return { en: 'India ICEGATE Bill of Entry', ar: 'بيان الاستيراد الهندي (ICEGATE)' };
     if (destCode === 'KR') return { en: 'South Korea UNI-PASS Import Declaration', ar: 'بيان الاستيراد الكوري (UNI-PASS)' };
     if (destCode === 'RU') return { en: 'Russia FTS / EAEU TN VED Declaration', ar: 'بيان الاستيراد الروسي/الأوراسي (FTS/EAEU)' };
+    if (!destCode) {
+      return { en: 'Awaiting Destination / Discharge Port', ar: 'بانتظار تحديد بلد/ميناء الوصول' };
+    }
     return { en: 'Destination Import Customs Declaration', ar: 'الإقرار الجمركي للاستيراد' };
   })();
 
-  // Explicitly list legally exempt document categories with clear rationale
+  // Explicitly list legally exempt document categories ONLY when the relevant dimension (HS or destination) is actually known
   const exemptDocs: Array<{ category: DocumentCategory; reasonEn: string; reasonAr: string }> = [];
 
-  if (!isAgriFood) {
+  if (!isAgriFood && (isService || hasHs)) {
     exemptDocs.push({
       category: 'phytosanitary_cert',
       reasonEn: isService
         ? 'Digital service invoice — quarantine/health certificates do not apply.'
-        : `Non-agricultural HS ${hsChapter || 'cargo'} (quarantine/health applies only to HS 01–24).`,
+        : `Non-agricultural HS ${hsChapter} (quarantine/health applies only to HS 01–24).`,
       reasonAr: isService
         ? 'فاتورة خدمات — لا تنطبق شهادات الحجر الزراعي أو الصحة النباتية.'
-        : `بند غير زراعي/غذائي (${hsChapter || 'صناعي/عام'}) — الحجر الزراعي يخص الفصول 01–24 فقط.`,
+        : `بند غير زراعي/غذائي (${hsChapter}) — الحجر الزراعي يخص الفصول 01–24 فقط.`,
     });
   }
 
-  if (destCode !== 'SA' || !isSaberRequired) {
+  if (destCode && (destCode !== 'SA' || (hasHs && !isSaberRequired))) {
     exemptDocs.push({
       category: 'saber_conformity',
       reasonEn:
         destCode !== 'SA'
           ? 'SABER conformity applies only to regulated imports into Saudi Arabia.'
-          : `HS ${hsChapter || 'code'} is outside mandatory SABER chapters (${KSA_SABER_HS_PREFIXES.join(', ')}).`,
+          : `HS ${hsChapter} is outside mandatory SABER chapters (${KSA_SABER_HS_PREFIXES.join(', ')}).`,
       reasonAr:
         destCode !== 'SA'
           ? 'شهادة سابر (SABER) خاصة بالواردات للسعودية فقط.'
-          : `البند (${hsChapter || 'غير محدد'}) خارج نطاق الفصول الملزمة بشهادة سابر.`,
+          : `البند (${hsChapter}) خارج نطاق الفصول الملزمة بشهادة سابر.`,
     });
   }
 
-  if (!isEuCountryCode(destCode) || !isEur1RexRequired) {
+  if (destCode && (!isEuCountryCode(destCode) || (hasHs && !isEur1RexRequired))) {
     exemptDocs.push({
       category: 'eur1_rex_declaration',
       reasonEn: !isEuCountryCode(destCode)
         ? 'EUR.1 / REX applies only to preferential imports into the EU.'
-        : `HS ${hsChapter || 'code'} does not trigger mandatory EUR.1/REX rule here.`,
+        : `HS ${hsChapter} does not trigger mandatory EUR.1/REX rule here.`,
       reasonAr: !isEuCountryCode(destCode)
         ? 'إقرار EUR.1 / REX خاص بالواردات التفضيلية للاتحاد الأوروبي فقط.'
-        : `البند (${hsChapter || 'غير محدد'}) لا يتطلب إقرار EUR.1 / REX وفق هذه القاعدة.`,
+        : `البند (${hsChapter}) لا يتطلب إقرار EUR.1 / REX وفق هذه القاعدة.`,
     });
   }
 
@@ -564,12 +582,30 @@ export function buildShipmentLegalProfile(fields: ShipmentFields): ShipmentLegal
     isAcidImportRequired,
     isSaberRequired,
     isEur1RexRequired,
-    directionLabelEn: labelsByDirection[tradeDirection].en,
-    directionLabelAr: labelsByDirection[tradeDirection].ar,
-    cargoLabelEn: labelsByCargo[cargoClass].en,
-    cargoLabelAr: labelsByCargo[cargoClass].ar,
-    transportLabelEn: modeLabels[transportMode].en,
-    transportLabelAr: modeLabels[transportMode].ar,
+    directionLabelEn:
+      !hasRoute && !isService && !isFreeZone && !isTransit
+        ? 'Awaiting Route & Regime'
+        : labelsByDirection[tradeDirection].en,
+    directionLabelAr:
+      !hasRoute && !isService && !isFreeZone && !isTransit
+        ? 'بانتظار تحديد المسار والنظام'
+        : labelsByDirection[tradeDirection].ar,
+    cargoLabelEn:
+      !hasHs && !isService && !isFreeZone
+        ? 'Awaiting HS Code / Commodity'
+        : labelsByCargo[cargoClass].en,
+    cargoLabelAr:
+      !hasHs && !isService && !isFreeZone
+        ? 'بانتظار تحديد البند الجمركي (HS)'
+        : labelsByCargo[cargoClass].ar,
+    transportLabelEn:
+      !hasTransportHint && !isService
+        ? 'Awaiting Port / Waybill'
+        : modeLabels[transportMode].en,
+    transportLabelAr:
+      !hasTransportHint && !isService
+        ? 'بانتظار تحديد الميناء / البوليصة'
+        : modeLabels[transportMode].ar,
     originFilingEn: originFiling.en,
     originFilingAr: originFiling.ar,
     destinationFilingEn: destinationFiling.en,

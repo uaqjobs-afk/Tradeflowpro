@@ -4543,5 +4543,49 @@ describe('Port-Aware Shipment Classification, Legal Exemptions & Stale Law Sanit
     expect(repairedIppc.hsPrefixes).toContain('08');
     expect(repairedIppc.hsPrefixes).not.toContain('85');
   });
+
+  it('keeps New Blank Shipment genuinely empty with 0 matched laws, 0 missing docs, 0% score, and no premature Egypt/exempt assumptions', () => {
+    const blank = createBlankShipment(new Date('2027-01-01T00:00:00Z'));
+    expect(blank.fields.originCountry).toBe('');
+    expect(blank.fields.destinationCountry).toBe('');
+    expect(blank.fields.incoterms).toBe('');
+    expect(blank.fields.invoiceCurrency).toBe('');
+    expect(blank.fields.etdDate).toBe('');
+    expect(blank.fields.etaDate).toBe('');
+    expect(blank.fields.docCutoffDate).toBe('');
+    expect(blank.documents.every((d) => !d.required && !d.present)).toBe(true);
+
+    const ev = evaluateShipmentCompliance(blank, INITIAL_CUSTOMS_LAWS, '2027-01-01');
+    expect(ev.matchedLaws).toEqual([]);
+    expect(ev.missingRequiredDocs).toEqual([]);
+    expect(ev.scorePercent).toBe(0);
+    expect(ev.canSpecialistApprove).toBe(false);
+    expect(ev.issues.map((i) => i.code)).toEqual(['AWAITING_INTAKE']);
+    expect(ev.issues[0].severity).toBe('info');
+    expect(ev.shipmentProfile?.originCountryCode).toBeNull();
+    expect(ev.shipmentProfile?.destinationCountryCode).toBeNull();
+    expect(ev.shipmentProfile?.directionLabelEn).toContain('Awaiting');
+    expect(ev.shipmentProfile?.cargoLabelEn).toContain('Awaiting');
+    expect(ev.shipmentProfile?.transportLabelEn).toContain('Awaiting');
+    expect(ev.shipmentProfile?.exemptDocs).toEqual([]);
+
+    // As soon as real data is entered, full legal matching activates immediately
+    const populated = {
+      ...blank,
+      fields: {
+        ...blank.fields,
+        regime: 'COMMERCIAL_EXPORT' as const,
+        originCountry: 'Egypt',
+        originPort: 'Alexandria Port (EGALY)',
+        destinationCountry: 'UAE',
+        destinationPort: 'Jebel Ali Port (AEJEA)',
+        hsCode: '8544.49.00.00.00',
+      },
+    };
+    const activeEv = evaluateShipmentCompliance(populated, INITIAL_CUSTOMS_LAWS, '2027-01-01');
+    expect(activeEv.issues.some((i) => i.code === 'AWAITING_INTAKE')).toBe(false);
+    expect(activeEv.matchedLaws.some((l) => l.ruleId === 'EG-EXPORT-2026-01')).toBe(true);
+    expect(activeEv.missingRequiredDocs.length).toBeGreaterThan(0);
+  });
 });
 

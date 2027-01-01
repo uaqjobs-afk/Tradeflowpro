@@ -983,16 +983,20 @@ export function buildLegalIntegritySummary(
     });
   }
 
+  const isAwaitingIntake = evaluation.issues.some((i) => i.code === 'AWAITING_INTAKE');
   const hasConflictRisk =
     Boolean(evaluation.isNumericScoreBlocked) ||
     mismatchChecksCount > 0 ||
     evaluation.verdict === 'UNVERIFIED_OR_CONFLICT';
   const hasIncompleteRisk =
-    missingDocCount > 0 ||
-    filledRequiredFields < totalRequiredFields ||
-    evaluation.verdict === 'INCOMPLETE';
+    !isAwaitingIntake &&
+    (missingDocCount > 0 ||
+      filledRequiredFields < totalRequiredFields ||
+      evaluation.verdict === 'INCOMPLETE');
 
-  const integrityStatus: LegalIntegritySummary['integrityStatus'] = hasConflictRisk
+  const integrityStatus: LegalIntegritySummary['integrityStatus'] = isAwaitingIntake
+    ? 'REQUIRES_COMPLETION'
+    : hasConflictRisk
     ? 'CONFLICT_HOLD_RISK'
     : hasIncompleteRisk
     ? 'REQUIRES_COMPLETION'
@@ -1000,7 +1004,7 @@ export function buildLegalIntegritySummary(
 
   return {
     integrityStatus,
-    hasPenaltyOrHoldRisk: hasConflictRisk || missingDocCount > 0,
+    hasPenaltyOrHoldRisk: !isAwaitingIntake && (hasConflictRisk || missingDocCount > 0),
     attachedDocCount: attachedRequiredDocs.length,
     requiredDocCount: requiredDocs.length,
     missingDocCount,
